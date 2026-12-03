@@ -420,3 +420,18 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .ins-move { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: color-mix(in srgb, var(--warn) 8%, transparent); } .cl-acct.ins-off { opacity: .55; }
 @container (max-width: 640px) { .demo-banner { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; padding: 10px; } .demo-banner .grow { font-size: 12.5px; } .demo-banner .btn { grid-column: 2; justify-self: start; } }
 @media (max-width: 640px) { .demo-banner { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; } .demo-banner .btn { grid-column: 2; justify-self: start; } }
+
+/* Wealth portfolio switcher */
+.pf-bar { display: flex; gap: 6px; align-items: center; overflow-x: auto; flex-wrap: nowrap; margin: 0 0 10px; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
+.pf-bar .chip { flex: none; white-space: nowrap; }
+.pf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0; overflow: hidden; }
+.pf-pick, .pf-edit { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.pf-pick { padding: 6px 11px; }
+.pf-edit { padding: 6px 9px 6px 0; opacity: .85; }
+.pf-new { border-style: dashed; color: var(--brand); }
+.pf-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.pf-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.pf-swatch.on { border-color: var(--ink); }
+.pf-table tr.clickable { cursor: pointer; }
+.pf-table tr.clickable:hover td { background: var(--bg); }
+.pf-table .linklike { display: inline-flex; align-items: center; gap: 6px; }

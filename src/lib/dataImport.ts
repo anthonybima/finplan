@@ -349,7 +349,7 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
 }
 
 /** Apply reviewed account rows: update matched accounts, add new ones. USD balances are converted at the app's USD/IDR rate. */
-export function applyAccounts(d: AppData, rows: AccountRow[]): { data: AppData; updated: number; added: number; needBalance: string[]; insured: number } {
+export function applyAccounts(d: AppData, rows: AccountRow[], portfolio?: string): { data: AppData; updated: number; added: number; needBalance: string[]; insured: number } {
   const t = today(); let updated = 0, added = 0; const needBalance: string[] = [];
   const accounts = d.accounts.map((a) => ({ ...a }));
   const policies = [...(d.policies || [])]; let insured = 0;
@@ -369,7 +369,7 @@ export function applyAccounts(d: AppData, rows: AccountRow[]): { data: AppData; 
       updated++; if (unknown && ex.needsBalance) needBalance.push(ex.id);
     } else {
       const id = uid();
-      accounts.push({ id, name: r.name, kind: r.kind, balance: unknown ? 0 : bal, updatedAt: unknown ? '' : t, ...(unknown ? { needsBalance: true } : fx ? { fxBalance: r.balance } : {}), ...(r.kind === 'investment' || r.kind === 'asset' ? { assetClass: r.assetClass || (r.kind === 'asset' ? 'property' : 'mutualfund') } : {}), ...extra });
+      accounts.push({ id, ...(portfolio ? { portfolio } : {}), name: r.name, kind: r.kind, balance: unknown ? 0 : bal, updatedAt: unknown ? '' : t, ...(unknown ? { needsBalance: true } : fx ? { fxBalance: r.balance } : {}), ...(r.kind === 'investment' || r.kind === 'asset' ? { assetClass: r.assetClass || (r.kind === 'asset' ? 'property' : 'mutualfund') } : {}), ...extra });
       added++; if (unknown) needBalance.push(id);
     }
   }

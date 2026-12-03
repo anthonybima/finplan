@@ -14,6 +14,7 @@ import {
   jsonToTables, portfolioSheet, readGrids, sourceFromGrid, textToGrids, toCSV, workbook, type AccountMap, type AccountRow, type Grid, type PortfolioMap, type TableKind,
 } from '../lib/dataImport';
 import type { Page } from '../App';
+import { MAIN, portfolioList, selectedPortfolio } from '../lib/portfolios';
 
 type What = 'auto' | 'accounts' | 'portfolio';
 const KINDS: { v: AccountKind; l: string }[] = [{ v: 'bank', l: 'Bank' }, { v: 'ewallet', l: 'E-wallet' }, { v: 'cash', l: 'Cash' }, { v: 'investment', l: 'Investment' }, { v: 'asset', l: 'Asset' }, { v: 'debt', l: 'Debt' }];
@@ -119,7 +120,8 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
     const rows = acct.filter((a) => a.include);
     if (!rows.length) { toast('Tick at least one account'); return; }
     let msg = ''; let need: string[] = [];
-    update((d) => { const r = applyAccounts(d, rows); need = r.needBalance; msg = `${r.updated} updated, ${r.added} added${r.insured ? `, ${r.insured} to Insurance` : ''}`; return r.data; });
+    // new accounts go to the portfolio chosen in Wealth (if one is)
+    update((d) => { const pf = selectedPortfolio(d.settings); const r = applyAccounts(d, rows, pf !== 'all' && pf !== MAIN ? pf : undefined); need = r.needBalance; msg = `${r.updated} updated, ${r.added} added${pf !== 'all' && r.added ? ` to ${portfolioList(d.settings).find((p) => p.id === pf)?.name}` : ''}${r.insured ? `, ${r.insured} to Insurance` : ''}`; return r.data; });
     setTimeout(() => {
       toast(`Accounts saved: ${msg}${need.length ? ` · ${need.length} need a balance` : ''}`);
       if (port) { setSavedAccts(msg); setStep('portfolio'); } else { onClose(); if (need.length) onNeedBalances?.(need); }

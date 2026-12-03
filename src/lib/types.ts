@@ -33,6 +33,7 @@ export interface Account {
   accountNo?: string; // full account number (encrypted on the device and in sync; never sent to Claude)
   ref?: string;    // masked label from the last 4 characters, e.g. "···9990"
   needsBalance?: boolean; // imported without a balance: enter it in the monthly update
+  portfolio?: string; // portfolio id (Settings.portfolios); missing = 'main' (lib/portfolios.ts)
 }
 
 export type Source = 'bitget' | 'bittime' | 'alpaca' | 'pluang' | 'stockbit' | 'tradingview' | 'manual';
@@ -118,6 +119,7 @@ export interface Settings {
   monthlyIncomeTarget?: number;
   usdIdr: number;
   usdIdrAt?: string;
+  portfolios?: { id: string; name: string; color?: string }[]; // user-defined Wealth portfolios; 'main' (Personal) always exists
   fxRates?: Record<string, { rate: number; at: string; src: 'live' | 'manual' | 'default' }>; // rupiah per unit, other than USD
   connections: Partial<Record<Source, ConnectionState>>;
   privacyNoProxy?: boolean;

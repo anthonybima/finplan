@@ -77,7 +77,8 @@ async function connectorChart(sym: string, range: string, interval: string) {
   if (connectorMarketOff) throw new Error(USE_TV);
   const mcp = await connectorAvailable(); if (!mcp) { connectorMarketOff = true; throw new Error(USE_TV); }
   try {
-    const r = await mcp.callTool('FinPlan Cloud', 'market_chart', { symbol: sym, range, interval }, { cache: { staleTime: range === '1d' ? 60_000 : 900_000, gcTime: 1_800_000 } });
+    const { callNamed } = await import('./connectorCloud');
+    const r = await callNamed(mcp, 'market_chart', { symbol: sym, range, interval }, { cache: { staleTime: range === '1d' ? 60_000 : 900_000, gcTime: 1_800_000 } });
     const p = typeof r?.payload === 'string' ? JSON.parse(r.payload) : r?.payload;
     if (!p?.chart) throw new Error('No data');
     return p;

@@ -80,6 +80,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
   );
 }
 import { Table2 } from 'lucide-react';
+import { MAIN, portfolioData, portfolioList, portfolioOf, portfolioTotals, rememberPortfolio, selectedPortfolio, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
 export { groupOf };
 const signed = (a: Account) => (a.kind === 'debt' ? -a.balance : a.balance);
 export function groupAccounts(accts: Account[]) {
@@ -233,7 +234,14 @@ function AcctNo({ a, reveal }: { a: Account; reveal: boolean }) {
 export const KIND_LABEL: Record<AccountKind, string> = { bank: 'Bank account', ewallet: 'E-wallet', cash: 'Cash', investment: 'Investment', asset: 'Other asset', debt: 'Debt / loan' };
 const KIND_ICON = { bank: Landmark, ewallet: Smartphone, cash: Banknote, investment: TrendingUp, asset: Home, debt: CreditCard };
 
-export default function Wealth({ data, update, go, openImport, enterBalances }: ViewProps) {
+export default function Wealth({ data: full, update, go, openImport, enterBalances }: ViewProps) {
+  // one portfolio selected: every list, total and tab below gets that portfolio's slice of the data (insurance and groups stay global)
+  const [pf, setPf] = useState(() => selectedPortfolio(full.settings));
+  const pfs = portfolioList(full.settings);
+  const cur = pfs.some((p) => p.id === pf) ? pf : 'all'; // a deleted portfolio falls back to All
+  const pick = (v: string) => { setPf(v); rememberPortfolio(v); };
+  const data = useMemo(() => portfolioData(full, cur), [full, cur]);
+  const [pfEdit, setPfEdit] = useState<string | null>(null); // '' = new portfolio
   const b = balances(data.accounts);
   const [edit, setEdit] = useState<Account | 'new' | null>(null);
   const groups = KIND_ORDER;
@@ -274,10 +282,11 @@ export default function Wealth({ data, update, go, openImport, enterBalances }: 
           </div>
         </div>
       </div>
-      <DemoBanner data={data} update={update} />
+      <PortfolioBar data={full} cur={cur} onPick={pick} onEdit={setPfEdit} />
+      <DemoBanner data={full} update={update} />
       {view === 'compact' ? (
         <div className="card w-sum clickable" role="button" tabIndex={0} title="Tap to see how net worth is calculated" onClick={() => setShowCalc(true)} onKeyDown={(e) => { if (e.key === 'Enter') setShowCalc(true); }}>
-          <div className="w-nw"><span className="small muted">Net worth</span><b>{money(b.netWorth, true)}</b><span className="small muted">≈ {usdOf(data.settings, b.netWorth)}</span></div>
+          <div className="w-nw"><span className="small muted">Net worth{cur !== 'all' && <> · {pfs.find((p) => p.id === cur)?.name}</>}</span><b>{money(b.netWorth, true)}</b><span className="small muted">≈ {usdOf(data.settings, b.netWorth)}</span></div>
           <div className="w-mini"><span className="small muted">Assets</span><b>{money(b.assets, true)}</b></div>
           <div className="w-mini"><span className="small muted">− Debt</span><b className="neg">{money(b.liabilities, true)}</b></div>
           <div className="w-mini"><span className="small muted">Cash <span className="hide-m">(in assets)</span></span><b>{money(b.liquid, true)}</b></div>
@@ -300,7 +309,7 @@ export default function Wealth({ data, update, go, openImport, enterBalances }: 
         <div className="w-missing mt-s"><span className="small"><b>{missing.length}</b> without a balance</span>
           <button className="btn sm primary" onClick={() => enterBalances?.(missing.map((a) => a.id))}>Enter balances</button></div>
       )}
-      {bulkEdit ? <BulkEditAccounts data={data} update={update} onClose={() => setBulkEdit(false)} /> : view === 'compact' ? <CompactList data={data} by={by} reveal={reveal} onOpen={open} missing={missing.length} onEnter={() => enterBalances?.(missing.map((a) => a.id))} /> : view === 'table' ? <WealthTable data={data} by={by} reveal={reveal} onEdit={open} setAccountYear={setAccountYear} setHoldingYear={setHoldingYear} /> : by !== 'type' ? (
+      {bulkEdit ? <BulkEditAccounts data={data} update={update} onClose={() => setBulkEdit(false)} defaultPortfolio={cur === 'all' ? MAIN : cur} /> : view === 'compact' ? <CompactList data={data} by={by} reveal={reveal} onOpen={open} missing={missing.length} onEnter={() => enterBalances?.(missing.map((a) => a.id))} /> : view === 'table' ? <WealthTable data={data} by={by} reveal={reveal} onEdit={open} setAccountYear={setAccountYear} setHoldingYear={setHoldingYear} /> : by !== 'type' ? (
       <div className="grid g2 mt">
         {cards.map((g) => (
           <Card key={g.name} title={<span className="row" style={{ gap: 6, alignItems: 'center' }}>{g.name}{by === 'bank' && <button className="btn ghost sm icon-only" title={`Edit group ${g.name}`} aria-label={`Edit group ${g.name}`} onClick={() => setGroupEdit(g.name)}><Pencil size={13} /></button>}</span>} action={<b className={g.total < 0 ? 'neg' : ''}>{money(g.total)}</b>}>
@@ -339,12 +348,14 @@ export default function Wealth({ data, update, go, openImport, enterBalances }: 
         })}
       </div>
       )}
-      {!bulkEdit && <InsuranceSection data={data} update={update} />}
+      {!bulkEdit && <InsuranceSection data={full} update={update} />}
+      {cur === 'all' && pfs.length > 1 && <PortfoliosCard data={full} onPick={pick} />}
       <MoreTabs data={data} update={update} />
       {!data.accounts.length && <Card className="mt"><div className="empty">Add your bank accounts, e-wallets (GoPay, OVO, DANA…), investments (stocks, mutual funds, SBN, gold, crypto) and debts (KPR, car loan, credit cards, paylater).</div></Card>}
+      {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
-      {groupEdit !== null && <GroupsModal data={data} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
-      {edit && <AccountModal settings={data.settings} a={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} />}
+      {groupEdit !== null && <GroupsModal data={full} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
+      {edit && <AccountModal settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} />}
     </>
   );
 }
@@ -407,8 +418,8 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
   );
 }
 
-function AccountModal({ a, onClose, update, groups, settings }: { a?: Account; onClose: () => void; update: ViewProps['update']; groups: string[]; settings: ViewProps['data']['settings'] }) {
-  const [x, setX] = useState<Account>(a ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today() });
+function AccountModal({ a, onClose, update, groups, settings, pfs, defaultPortfolio }: { a?: Account; onClose: () => void; update: ViewProps['update']; groups: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
+  const [x, setX] = useState<Account>(a ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
   const [balTouched, setBalTouched] = useState(false);
   const guess = detectInstitution(x.name);
@@ -433,6 +444,7 @@ function AccountModal({ a, onClose, update, groups, settings }: { a?: Account; o
         </> : <Field label={x.kind === 'debt' ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
         <Field label="Bank / app (group)"><input className="input" list="acct-groups" value={x.group ?? ''} placeholder={guess ? `${guess} (auto)` : 'e.g. Mayapada'} onChange={(e) => set({ group: e.target.value || undefined })} />
           <datalist id="acct-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></Field>
+        {pfs.length > 1 && <Field label="Portfolio"><select className="input" aria-label="Portfolio" value={portfolioOf(x)} onChange={(e) => set({ portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
         <Field label="Account number"><input className="input acct-no" inputMode="text" autoComplete="off" placeholder={x.ref && !x.accountNo ? `ends in ${x.ref.replace(/^···/, '')}: type the full number` : 'e.g. 2582289990'} value={x.accountNo ? fmtNo(x.accountNo) : ''}
           onChange={(e) => { const c = cleanNo(e.target.value); set({ accountNo: c || undefined, ref: c ? refOf(c) : x.accountNo ? undefined : x.ref }); }} />
           <div className="small muted mt-xs">Kept encrypted on your devices; masked in lists; never sent to Claude.</div></Field>
@@ -451,7 +463,7 @@ function AccountModal({ a, onClose, update, groups, settings }: { a?: Account; o
       </div>
       <div className="row between mt">
         {a ? <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button> : <span />}
-        <button className="btn primary" disabled={!x.name} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = { ...rest, ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }; update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
+        <button className="btn primary" disabled={!x.name} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = { ...withPortfolio(rest as Account, portfolioOf(x)), ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }; update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
   );
@@ -547,5 +559,95 @@ function ByYear({ data }: { data: ViewProps['data'] }) {
       {known.length > 0 && unknown && <div className="small muted mt-s">{unknown.count} item{unknown.count === 1 ? '' : 's'} without a year. Add them in the table view.</div>}
       <div className="small muted mt-s">Current value of what you opened or bought in each year. Synced app accounts are counted per position.</div>
     </Card>
+  );
+}
+
+const PF_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
+const Dot = ({ c }: { c?: string }) => (c ? <span className="pf-dot" style={{ background: c }} /> : null);
+
+/** Portfolio switcher: All, one chip per portfolio, + New; the active portfolio has a pencil to rename / assign accounts. */
+function PortfolioBar({ data, cur, onPick, onEdit }: { data: ViewProps['data']; cur: string; onPick: (v: string) => void; onEdit: (id: string) => void }) {
+  return (
+    <div className="pf-bar" role="group" aria-label="Portfolio">
+      {[{ id: 'all', name: 'All' } as Portfolio, ...portfolioList(data.settings)].map((p) => (
+        <span key={p.id} className={`chip pf-chip ${cur === p.id ? 'on' : ''}`}>
+          <button className="pf-pick" onClick={() => onPick(p.id)} aria-pressed={cur === p.id}><Dot c={p.color} />{p.name}</button>
+          {cur === p.id && p.id !== 'all' && <button className="pf-edit" aria-label={`Edit portfolio ${p.name}`} title="Rename, colour, choose accounts" onClick={() => onEdit(p.id)}><Pencil size={12} /></button>}
+        </span>))}
+      <button className="chip pf-new" onClick={() => onEdit('')}>+ New<span className="hide-m"> portfolio</span></button>
+    </div>
+  );
+}
+
+/** All portfolios side by side; tap one to switch to it. */
+function PortfoliosCard({ data, onPick }: { data: ViewProps['data']; onPick: (v: string) => void }) {
+  const rows = useMemo(() => portfolioTotals(data), [data]);
+  const sum = (k: 'assets' | 'debt' | 'net' | 'count') => rows.reduce((s, r) => s + r[k], 0);
+  return (
+    <Card title="Portfolios" className="mt" action={<span className="small muted">tap one to open it</span>}>
+      <div className="scroll-x"><table className="table pf-table">
+        <thead><tr><th>Portfolio</th><th className="r hide-m">Assets</th><th className="r hide-m">Debt</th><th className="r">Net worth</th><th className="r">Share</th><th className="r hide-m">Accounts</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.id} className="clickable" onClick={() => onPick(r.id)}>
+            <td><button className="linklike"><Dot c={r.color} />{r.name}</button></td>
+            <td className="r hide-m">{money(r.assets)}</td><td className="r hide-m neg">{r.debt ? money(r.debt) : '—'}</td>
+            <td className={`r ${r.net < 0 ? 'neg' : ''}`}><b>{money(r.net)}</b></td><td className="r">{Math.round(r.share * 100)}%</td><td className="r hide-m">{r.count}</td>
+          </tr>))}
+          <tr className="group-row"><td><b>Total</b></td><td className="r hide-m">{money(sum('assets'))}</td><td className="r hide-m neg">{sum('debt') ? money(sum('debt')) : '—'}</td><td className="r"><b>{money(sum('net'))}</b></td><td className="r">100%</td><td className="r hide-m">{sum('count')}</td></tr>
+        </tbody>
+      </table></div>
+    </Card>
+  );
+}
+
+/** Create / rename / delete a portfolio and tick which accounts are in it (synced app accounts too). */
+function PortfolioModal({ data, start, update, onSaved, onDeleted, onClose }: { data: ViewProps['data']; start: string; update: ViewProps['update']; onSaved: (id: string) => void; onDeleted: () => void; onClose: () => void }) {
+  const cur = portfolioList(data.settings).find((p) => p.id === start);
+  const [id] = useState(() => cur?.id ?? uid());
+  const [name, setName] = useState(cur?.name ?? '');
+  const [color, setColor] = useState(cur?.color);
+  const [sel, setSel] = useState<Set<string>>(() => new Set(data.accounts.filter((a) => cur && portfolioOf(a) === id).map((a) => a.id)));
+  const toggle = (k: string) => setSel((x) => { const n = new Set(x); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const clean = name.trim();
+  const taken = portfolioList(data.settings).some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase());
+  const save = () => {
+    update((d) => {
+      const before = new Set(d.accounts.filter((a) => portfolioOf(a) === id).map((a) => a.id));
+      const out = savePortfolio(d, { id, name: clean, ...(color ? { color } : {}) });
+      // ticked → here; unticked members → back to Personal
+      return { ...out, accounts: assignPortfolio(assignPortfolio(out.accounts, new Set([...before].filter((k) => !sel.has(k))), MAIN), sel, id) };
+    });
+    toast(`Portfolio “${clean}” saved: ${sel.size} account${sel.size === 1 ? '' : 's'} ✓`);
+    onSaved(id); onClose();
+  };
+  const del = () => {
+    if (!confirm(`Delete portfolio “${cur!.name}”? Its ${sel.size} account${sel.size === 1 ? '' : 's'} move to Personal.`)) return;
+    update((d) => deletePortfolio(d, id)); toast('Portfolio deleted'); onDeleted(); onClose();
+  };
+  const label = (a: Account) => portfolioList(data.settings).find((p) => p.id === portfolioOf(a))?.name;
+  return (
+    <Modal title={cur ? `Portfolio · ${cur.name}` : 'New portfolio'} onClose={onClose} wide>
+      <div className="form">
+        <Field label="Name"><input className="input" autoFocus value={name} placeholder="e.g. Family, Business, Retirement" onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="Colour (optional)"><div className="row" style={{ gap: 6, alignItems: 'center', minHeight: 38 }}>
+          {PF_COLORS.map((c) => <button key={c} type="button" className={`pf-swatch ${color === c ? 'on' : ''}`} style={{ background: c }} aria-label={`Colour ${c}`} onClick={() => setColor(color === c ? undefined : c)} />)}</div></Field>
+      </div>
+      {taken && <div className="small warn-text mt-s">A portfolio called “{clean}” already exists.</div>}
+      <div className="small muted mt-s">Tick the accounts that belong here{cur ? '' : ' (you can also do this later: Edit an account, or Bulk edit)'}. An account lives in one portfolio; unticking moves it back to Personal.</div>
+      <div className="mt-s" style={{ maxHeight: '40vh', overflow: 'auto' }}>
+        {data.accounts.map((a) => (
+          <label key={a.id} className="mu-row" style={{ cursor: 'pointer' }}>
+            <input type="checkbox" checked={sel.has(a.id)} onChange={() => toggle(a.id)} />
+            <div className="grow" style={{ minWidth: 0 }}><div style={{ fontWeight: 600 }}>{a.name}</div>
+              <div className="small muted">{KIND_LABEL[a.kind]}{a.synced ? ' · synced' : ''}{!sel.has(a.id) && portfolioOf(a) !== id ? ` · in ${label(a)}` : ''}</div></div>
+            <div className="small">{a.needsBalance ? <NoBal /> : money(signed(a))}</div>
+          </label>))}
+        {!data.accounts.length && <div className="small muted">No accounts yet.</div>}
+      </div>
+      <div className="row between mt" style={{ alignItems: 'center' }}>
+        {cur && cur.id !== MAIN ? <button className="btn danger" onClick={del}><Trash2 size={16} />Delete</button> : <span className="small muted">{cur ? 'Personal can be renamed, not deleted' : ''}</span>}
+        <div className="row" style={{ gap: 8 }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!clean || taken} onClick={save}>Save portfolio</button></div>
+      </div>
+    </Modal>
   );
 }

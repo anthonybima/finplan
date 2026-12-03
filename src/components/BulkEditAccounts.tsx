@@ -10,17 +10,18 @@ import { cleanNo, fmtNo, refOf } from '../lib/accountNo';
 import { fmtTenor, parseTenor } from '../lib/tenor';
 import { CURRENCIES, toIdr } from '../lib/fx';
 import { toast } from './ui';
+import { MAIN, portfolioList, portfolioOf } from '../lib/portfolios';
 
 const KINDS: [AccountKind, string][] = [['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['investment', 'Investment'], ['asset', 'Asset'], ['debt', 'Debt']];
 const CLASSES = Object.keys(ASSUMPTIONS) as AssetClass[];
 const short = (c: AssetClass) => ASSUMPTIONS[c].label.split(' (')[0].split(' / ')[0];
 
 /** One editable row. `orig` is the saved account (undefined for a new row). */
-interface Row { key: string; orig?: Account; name: string; group: string; accountNo: string; kind: AccountKind; assetClass?: AssetClass; balance: string; rate: string; tenor: string; currency: string; payment: string; opened: string; del: boolean }
+interface Row { key: string; orig?: Account; name: string; group: string; portfolio: string; accountNo: string; kind: AccountKind; assetClass?: AssetClass; balance: string; rate: string; tenor: string; currency: string; payment: string; opened: string; del: boolean }
 type Col = 'name' | 'group' | 'accountNo' | 'balance' | 'rate' | 'tenor' | 'payment' | 'opened';
 
 const toRow = (a: Account): Row => ({
-  key: a.id, orig: a, name: a.name, group: groupOf(a) === 'Other' && !a.group ? '' : a.group || groupOf(a), accountNo: a.accountNo ? fmtNo(a.accountNo) : '', kind: a.kind, assetClass: a.assetClass,
+  key: a.id, orig: a, name: a.name, portfolio: portfolioOf(a), group: groupOf(a) === 'Other' && !a.group ? '' : a.group || groupOf(a), accountNo: a.accountNo ? fmtNo(a.accountNo) : '', kind: a.kind, assetClass: a.assetClass,
   balance: a.needsBalance && !a.balance ? '' : String(a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance), currency: a.currency || 'IDR', rate: a.interestRate != null ? String(a.interestRate) : '', tenor: a.tenorMonths ? fmtTenor(a.tenorMonths) : '', payment: a.monthlyPayment != null ? String(a.monthlyPayment) : '', opened: a.opened ?? '', del: false,
 });
 /** "15.250.000", "15,250,000", "15250000", "15.2jt", "250rb" → number; '' → null */
@@ -38,13 +39,14 @@ export function parseAmount(s: string): number | null {
 }
 
 /** Spreadsheet-style editor for all manual accounts: edit cells, paste a column from Excel, apply changes to many rows, then save once. */
-export default function BulkEditAccounts({ data, update, onClose }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void }) {
+export default function BulkEditAccounts({ data, update, onClose, defaultPortfolio = MAIN }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; defaultPortfolio?: string }) {
+  const pfs = portfolioList(data.settings); // portfolio column / action only when there is more than one
   const manual = useMemo(() => data.accounts.filter((a) => !a.synced).sort((a, z) => groupOf(a).localeCompare(groupOf(z)) || a.name.localeCompare(z.name)), [data.accounts]);
   const synced = data.accounts.filter((a) => a.synced).length;
   const [rows, setRows] = useState<Row[]>(() => manual.map(toRow));
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
-  const [bulk, setBulk] = useState({ group: '', kind: '' as '' | AccountKind, opened: '', rate: '', balance: '', tenor: '', currency: '' });
+  const [bulk, setBulk] = useState({ group: '', portfolio: defaultPortfolio, kind: '' as '' | AccountKind, opened: '', rate: '', balance: '', tenor: '', currency: '' });
 
   const ql = q.trim().toLowerCase();
   // several terms separated by commas match ANY of them ("mayapada, seabank, other"); "other" = accounts with no bank / app group
@@ -61,7 +63,7 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
     if (!r.orig) return !!r.name.trim();
     if (r.del) return true;
     const o = toRow(r.orig);
-    return (['name', 'group', 'kind', 'assetClass', 'currency', 'balance', 'rate', 'tenor', 'payment', 'opened'] as const).some((k) => (r[k] ?? '') !== (o[k] ?? '')) || cleanNo(r.accountNo) !== cleanNo(o.accountNo);
+    return (['name', 'group', 'portfolio', 'kind', 'assetClass', 'currency', 'balance', 'rate', 'tenor', 'payment', 'opened'] as const).some((k) => (r[k] ?? '') !== (o[k] ?? '')) || cleanNo(r.accountNo) !== cleanNo(o.accountNo);
   };
   const nChanged = rows.filter(changed).length;
   const problems = rows.filter((r) => !r.del && (r.orig || r.name.trim())).flatMap((r) => {
@@ -94,7 +96,7 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
   const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const applyBulk = (p: (r: Row) => Partial<Row>, what: string) => { setRows((rs) => rs.map((r) => (sel.has(r.key) ? { ...r, ...p(r) } : r))); toast(`${what}: ${sel.size} row${sel.size === 1 ? '' : 's'} (not saved yet)`); };
 
-  const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', accountNo: '', kind: 'bank', balance: '', currency: 'IDR', rate: '', tenor: '', payment: '', opened: '', del: false }, ...rs]); setQ(''); };
+  const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', portfolio: defaultPortfolio, accountNo: '', kind: 'bank', balance: '', currency: 'IDR', rate: '', tenor: '', payment: '', opened: '', del: false }, ...rs]); setQ(''); };
   const close = () => { if (nChanged && !confirm(`Discard ${nChanged} unsaved change${nChanged === 1 ? '' : 's'}?`)) return; onClose(); };
 
   const save = () => {
@@ -111,7 +113,7 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
       const a: Account = { ...(base as Account), name: r.name.trim(), kind: r.kind, balance: fx ? toIdr(data.settings, ccy, native) : native, updatedAt: balChanged || ccyChanged ? t : r.orig?.updatedAt ?? t };
       a.currency = fx ? ccy : undefined; a.fxBalance = fx ? native : undefined;
       a.assetClass = r.kind === 'investment' || r.kind === 'asset' ? r.assetClass || (r.kind === 'asset' ? 'property' : 'mutualfund') : undefined;
-      a.group = r.group.trim() || undefined;
+      a.group = r.group.trim() || undefined; a.portfolio = r.portfolio === MAIN ? undefined : r.portfolio;
       a.accountNo = no.length > 4 ? no : undefined; a.ref = no ? refOf(no) : r.orig?.accountNo ? undefined : r.orig?.ref;
       a.interestRate = rate ?? undefined; a.tenorMonths = parseTenor(r.tenor); a.monthlyPayment = pay ?? undefined; a.opened = normYear(r.opened);
       if (bal != null && balChanged) delete a.needsBalance; else if (r.orig?.needsBalance && bal == null) a.needsBalance = true;
@@ -158,6 +160,8 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
           <b className="small">{sel.size} selected</b>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" list="be-groups" placeholder="Bank / app" value={bulk.group} onChange={(e) => setBulk({ ...bulk, group: e.target.value })} style={{ width: 130 }} />
             <button className="btn sm" onClick={() => applyBulk(() => ({ group: bulk.group.trim() }), bulk.group.trim() ? `Group “${bulk.group.trim()}”` : 'Group cleared')}>Set group</button></span>
+          {pfs.length > 1 && <span className="row" style={{ gap: 4 }}><select className="input be-in" aria-label="bulk portfolio" value={bulk.portfolio} onChange={(e) => setBulk({ ...bulk, portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            <button className="btn sm" onClick={() => applyBulk(() => ({ portfolio: bulk.portfolio }), `Portfolio “${pfs.find((p) => p.id === bulk.portfolio)?.name}”`)}>Set portfolio</button></span>}
           <span className="row" style={{ gap: 4 }}><select className="input be-in" value={bulk.kind} onChange={(e) => setBulk({ ...bulk, kind: e.target.value as AccountKind })}><option value="">Type…</option>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             <button className="btn sm" disabled={!bulk.kind} onClick={() => applyBulk((r) => ({ kind: bulk.kind as AccountKind, assetClass: bulk.kind === 'investment' ? r.assetClass && r.assetClass !== 'property' ? r.assetClass : 'mutualfund' : bulk.kind === 'asset' ? r.assetClass || 'property' : undefined }), 'Type changed')}>Set type</button></span>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" placeholder="Year" inputMode="numeric" value={bulk.opened} onChange={(e) => setBulk({ ...bulk, opened: e.target.value })} style={{ width: 70 }} />
@@ -181,7 +185,7 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
         <table className="table be-table cardify">
           <thead><tr>
             <th><input type="checkbox" checked={allSel} onChange={toggleAll} aria-label="Select all" /></th>
-            <th>Account</th><th>Bank / app</th><th>Account no.</th><th>Type</th><th>Class</th><th>Currency</th><th className="r">Balance</th><th>Interest %</th><th>Duration</th><th>Monthly pay</th><th>Since</th><th></th>
+            <th>Account</th><th>Bank / app</th>{pfs.length > 1 && <th>Portfolio</th>}<th>Account no.</th><th>Type</th><th>Class</th><th>Currency</th><th className="r">Balance</th><th>Interest %</th><th>Duration</th><th>Monthly pay</th><th>Since</th><th></th>
           </tr></thead>
           <tbody>
             {visible.map((r) => (
@@ -189,6 +193,7 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
                 <td data-l=""><input type="checkbox" checked={sel.has(r.key)} onChange={() => toggle(r.key)} aria-label={`Select ${r.name}`} /></td>
                 <td data-l="Account">{cell(r, 'name', { style: { width: 240 }, placeholder: 'Account name', autoFocus: !r.orig && !r.name })}</td>
                 <td data-l="Bank / app">{cell(r, 'group', { list: 'be-groups', style: { width: 140 }, placeholder: 'auto' })}</td>
+                {pfs.length > 1 && <td data-l="Portfolio"><select className="input be-in" aria-label="portfolio" value={r.portfolio} onChange={(e) => set(r.key, { portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></td>}
                 <td data-l="Account no.">{cell(r, 'accountNo', { style: { width: 150 }, className: 'input be-in acct-no', inputMode: 'text', placeholder: r.orig?.ref && !r.orig.accountNo ? `…${r.orig.ref.replace(/^···/, '')}` : '' })}</td>
                 <td data-l="Type"><select className="input be-in" style={{ minWidth: 112 }} value={r.kind} onChange={(e) => setKind(r, e.target.value as AccountKind)}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
                 <td data-l="Class">{r.kind === 'investment' || r.kind === 'asset'
@@ -205,7 +210,7 @@ export default function BulkEditAccounts({ data, update, onClose }: { data: AppD
                   : <button className="btn sm ghost" title="Delete" aria-label={`Delete ${r.name}`} onClick={() => (r.orig ? set(r.key, { del: true }) : setRows((rs) => rs.filter((x) => x.key !== r.key)))}><Trash2 size={14} /></button>}</td>
               </tr>
             ))}
-            {!visible.length && <tr><td colSpan={13} className="small muted">No accounts match “{q}”.</td></tr>}
+            {!visible.length && <tr><td colSpan={14} className="small muted">No accounts match “{q}”.</td></tr>}
           </tbody>
         </table>
       </div>

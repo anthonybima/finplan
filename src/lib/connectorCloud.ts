@@ -7,6 +7,18 @@ import type { CloudFile, CloudStore } from './claudeCloud';
 import { connectorAvailable } from './market';
 
 export const CONNECTOR = 'FinPlan Cloud';
+/** Display names the connector may have in Claude (it's whatever the user typed when adding it). */
+export const CONNECTOR_NAMES = [CONNECTOR, 'Finplan', 'FinPlan'];
+let named = CONNECTOR_NAMES[0];
+/** Call a connector tool under its display name: the last name that worked, then the others. */
+export async function callNamed(mcp: any, tool: string, input: Record<string, unknown>, opts: unknown) {
+  let last: any;
+  for (const n of [named, ...CONNECTOR_NAMES.filter((x) => x !== named)]) {
+    try { const r = await mcp.callTool(n, tool, input, opts); named = n; return r; }
+    catch (e: any) { last = e; if (!/server_not_connected|not_granted|not_declared|unknown server|not_connected/i.test(`${e?.code} ${e?.message}`)) throw e; }
+  }
+  throw last;
+}
 export const CONNECTOR_URL = 'https://finplan.bimabearing.cloud/mcp';
 const PART = 150_000;
 const fresh = { cache: { staleTime: 0, gcTime: 0 } };
@@ -20,7 +32,7 @@ export async function call(tool: string, input: Record<string, unknown>): Promis
   const mcp = await connectorAvailable();
   if (!mcp) throw new ConnectorMissing();
   try {
-    const r = await mcp.callTool(CONNECTOR, tool, input, fresh);
+    const r = await callNamed(mcp, tool, input, fresh);
     let p = r?.payload;
     if (typeof p === 'string') { try { p = JSON.parse(p); } catch { /* */ } }
     if (p?.content && !p.files && !p.data && !p.file && !p.upload_id) { // raw MCP result

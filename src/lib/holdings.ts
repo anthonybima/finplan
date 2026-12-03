@@ -27,25 +27,29 @@ export function tvSymbol(h: Holding) {
   return h.symbol;
 }
 
+/** Id of the synced account a holding rolls up into. */
+export const connId = (h: Pick<Holding, 'source' | 'assetClass'>) => `conn-${h.source}-${h.assetClass}`;
+
 /**
  * Connected holdings become investment accounts (one per source × asset class),
  * so net worth, allocation, VaR and advice all include them automatically.
  */
 export function syncAccounts(d: AppData): AppData {
   const manual = d.accounts.filter((a) => !a.synced);
-  const keepGroup = new Map(d.accounts.filter((a) => a.synced && a.group).map((a) => [a.id, a.group!])); // groups you set survive re-syncs
+  // what you set on a synced account (group, portfolio) survives re-syncs
+  const keep = new Map(d.accounts.filter((a) => a.synced).map((a) => [a.id, { ...(a.group ? { group: a.group } : {}), ...(a.portfolio ? { portfolio: a.portfolio } : {}) }]));
   const groups = new Map<string, { source: Source; cls: AssetClass; value: number; opened?: string }>();
   for (const h of d.holdings) {
     if (h.excluded) continue;
-    const k = `${h.source}-${h.assetClass}`;
+    const k = connId(h);
     const g = groups.get(k) || { source: h.source, cls: h.assetClass, value: 0 };
     g.value += valueIDR(h, d.settings.usdIdr);
     if (h.opened && (!g.opened || h.opened < g.opened)) g.opened = h.opened;
     groups.set(k, g);
   }
-  const synced: Account[] = [...groups.entries()].map(([k, g]) => ({
-    id: `conn-${k}`, name: `${SOURCE_LABEL[g.source]} · ${ASSUMPTIONS[g.cls].label.split(' (')[0]}`,
-    kind: 'investment', assetClass: g.cls, balance: Math.round(g.value), updatedAt: today(), synced: g.source, ...(g.opened ? { opened: g.opened } : {}), ...(keepGroup.has(`conn-${k}`) ? { group: keepGroup.get(`conn-${k}`) } : {}),
+  const synced: Account[] = [...groups.entries()].map(([id, g]) => ({
+    id, name: `${SOURCE_LABEL[g.source]} · ${ASSUMPTIONS[g.cls].label.split(' (')[0]}`,
+    kind: 'investment', assetClass: g.cls, balance: Math.round(g.value), updatedAt: today(), synced: g.source, ...(g.opened ? { opened: g.opened } : {}), ...keep.get(id),
   }));
   return { ...d, accounts: [...manual, ...synced] };
 }
