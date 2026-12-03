@@ -7,7 +7,8 @@ import { fmtDate } from '../lib/format';
 import type { ViewProps } from '../App';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../lib/types';
 import { ExportBackupModal, RestoreBackupButton } from '../components/Backup';
-import { SyncCard } from '../components/Sync';
+import { YourDataCard } from '../components/YourData';
+import { serverMode } from '../lib/serverCloud';
 import { DevicesCard } from '../components/Devices';
 import type { ThisDevice } from '../lib/devices';
 import { Card, Field, toast } from '../components/ui';
@@ -19,7 +20,7 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 const CURRENCIES = [['IDR', 'id-ID'], ['USD', 'en-US'], ['SGD', 'en-SG'], ['MYR', 'ms-MY'], ['EUR', 'de-DE'], ['AUD', 'en-AU'], ['JPY', 'ja-JP']];
 
 export default function SettingsView({ data, update, onReset, session, onSignOut, thisDevice = null }: ViewProps & { onReset: () => void; session: Session; onSignOut: () => void; thisDevice?: ThisDevice | null }) {
-  const s = data.settings;
+  const s = data.settings; const server = serverMode();
   const [exporting, setExporting] = useState(false);
   const [arm, setArm] = useState(false);
   const [kw, setKw] = useState(''); const [kc, setKc] = useState('Food & Dining');
@@ -42,18 +43,18 @@ export default function SettingsView({ data, update, onReset, session, onSignOut
           </div>
         </Card>
         <ReminderCard data={data} update={update} />
-        <SyncCard />
+        <YourDataCard onDelete={onReset} />
         <DevicesCard data={data} update={update} me={thisDevice} />
         <DemoBanner data={data} update={update} force />
-        <Card title="Backup & sync">
-          <p className="small muted" style={{ marginTop: 0 }}>Your data is encrypted and stored only on this device. Export a backup regularly, and use it to move data between your phone and computer.</p>
+        <Card title="Backup">
+          <p className="small muted" style={{ marginTop: 0 }}>{server ? 'Your data is on your FinPlan server. An encrypted backup is a second copy you keep yourself; you can also restore one here.' : 'Your data is encrypted and stored only on this device. Export a backup regularly, and use it to move data between your phone and computer.'}</p>
           <div className="row">
             <button className="btn primary" onClick={() => setExporting(true)}><Download size={16} /> Export encrypted backup</button>
             <RestoreBackupButton onRestore={(d) => update(() => d)} />
           </div>
           {exporting && <ExportBackupModal data={data} onClose={() => setExporting(false)} onDone={() => set({ lastBackupAt: new Date().toISOString() })} />}
-          <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '16px 0' }} />
-          <button className="btn danger" onClick={() => { if (!arm) { setArm(true); setTimeout(() => setArm(false), 4000); return; } onReset(); }}><Trash2 size={16} /> {arm ? 'Tap again to erase your data' : 'Erase my FinPlan data'}</button>
+          {!server && <><hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '16px 0' }} />
+          <button className="btn danger" onClick={() => { if (!arm) { setArm(true); setTimeout(() => setArm(false), 4000); return; } onReset(); }}><Trash2 size={16} /> {arm ? 'Tap again to erase your data' : 'Erase my FinPlan data'}</button></>}
         </Card>
       </div>
       <Card title={`Auto-categorisation rules (${s.rules.length})`} className="mt">

@@ -61,16 +61,4 @@ export function renameDeviceRec(d: AppData, id: string, name: string, by: string
 }
 export function forgetDevice(d: AppData, id: string): AppData { return { ...d, devices: (d.devices || []).filter((x) => x.id !== id) }; }
 
-/** Merge two device lists: status/name from the newer change, lastSeen = latest. */
-export function mergeDevices(a: DeviceRec[] = [], b: DeviceRec[] = []): DeviceRec[] {
-  const m = new Map<string, DeviceRec>(b.map((x) => [x.id, x]));
-  for (const x of a) {
-    const y = m.get(x.id);
-    if (!y) { m.set(x.id, x); continue; }
-    const base = (x.statusAt || '') >= (y.statusAt || '') ? x : y;
-    m.set(x.id, { ...base, lastSeen: (x.lastSeen || '') > (y.lastSeen || '') ? x.lastSeen : y.lastSeen, firstSeen: (x.firstSeen || '') < (y.firstSeen || '') ? x.firstSeen : y.firstSeen });
-  }
-  return [...m.values()].sort((p, q) => (p.firstSeen || '').localeCompare(q.firstSeen || ''));
-}
-
 export const myDevice = (d: AppData | null, id?: string) => (d && id ? (d.devices || []).find((x) => x.id === id) : undefined);

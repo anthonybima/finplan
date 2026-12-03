@@ -3,8 +3,8 @@ import { Check, Clock, Laptop, Monitor, ShieldAlert, Smartphone, Tablet, Trash2,
 import type { AppData } from '../lib/types';
 import { kindLabel, renameDeviceRec, setDeviceStatus, forgetDevice, type DeviceRec, type ThisDevice } from '../lib/devices';
 import { Card, toast } from './ui';
-import { useSync } from './Sync';
-import * as G from '../lib/gdrive';
+import { serverMode } from '../lib/serverCloud';
+import { syncNow } from '../lib/serverData';
 
 const KIND_ICON = { phone: Smartphone, tablet: Tablet, computer: Laptop } as const;
 const when = (iso?: string) => {
@@ -16,7 +16,6 @@ const STATUS: Record<DeviceRec['status'], [string, string]> = { allowed: ['good'
 
 /** Settings → Devices: every phone / computer that opened this account, with its Browser ID. */
 export function DevicesCard({ data, update, me }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; me: ThisDevice | null }) {
-  const s = useSync();
   const list = data.devices || [];
   const [edit, setEdit] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -24,12 +23,11 @@ export function DevicesCard({ data, update, me }: { data: AppData; update: (fn: 
   const meRec = list.find((x) => x.id === me?.id);
   const canManage = meRec?.status === 'allowed';
   const by = me?.short || '';
-  const syncing = !!s && s.phase !== 'off' && s.phase !== 'unsupported';
   const act = (id: string, status: DeviceRec['status'], msg: string) => { update((d) => setDeviceStatus(d, id, status, by)); toast(msg); };
   return (
     <Card title={<><Monitor size={17} style={{ verticalAlign: -3 }} /> Devices for this account</>}>
       <p className="small muted" style={{ marginTop: 0 }}>
-        Every phone and computer that opens <b>this account</b>, by its Browser ID. {syncing ? <>They share the same data through {G.cloudLabel()}.</> : <><b>Sync is off</b>: turn it on (above) so your other devices get the same data and appear here.</>}
+        Every phone and computer that opens <b>this account</b>, by its Browser ID. {serverMode() ? 'They all share the same data on your FinPlan server.' : <>Sign in with FinPlan Cloud on the website or in Claude to share one account across devices.</>}
       </p>
       {!list.length && <div className="small muted">This device will appear here in a moment.</div>}
       <div className="device-list">
@@ -89,15 +87,14 @@ export function PendingDevicesBanner({ data, update, me }: { data: AppData; upda
 
 /** Full-screen: this device waits until an allowed device approves it (checks every 15 s). */
 export function DevicePending({ rec, onSignOut }: { rec: DeviceRec; onSignOut: () => void }) {
-  const s = useSync();
-  useEffect(() => { const t = setInterval(() => s?.syncNow(false), 15_000); s?.syncNow(false); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(syncNow, 15_000); return () => clearInterval(t); }, []);
   return (
     <div className="center-screen"><div className="card" style={{ maxWidth: 440, textAlign: 'center' }}>
       <Clock size={40} color="var(--brand)" />
       <h2>Waiting for approval</h2>
       <p>This account allows new devices only after approval. On a phone or computer that already uses it, tap <b>Allow</b> on the banner (or Settings → Devices).</p>
       <div className="small muted">This device: <b>{rec.name}</b> · Browser ID <span className="acct-no">{rec.short}</span></div>
-      <div className="small muted mt-s">{s?.phase === 'syncing' ? 'Checking…' : 'Checks every 15 seconds.'}</div>
+      <div className="small muted mt-s">Checks every 15 seconds.</div>
       <button className="btn mt" onClick={onSignOut}>Sign out</button>
     </div></div>
   );

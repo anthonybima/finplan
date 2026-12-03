@@ -38,9 +38,19 @@ export async function setSecret(key: string, value: string | null) {
   return rawSet(ns + key, 'enc1:' + JSON.stringify(box));
 }
 
+export const SECRET_KEYS = ['bitget', 'bittime', 'alpaca', 'pluang-mcp'];
+
+/** Re-save one user's API keys under another user (moving from a local vault to the server sign-in). */
+export async function copySecrets(from: [string, CryptoKey], to: [string, CryptoKey]) {
+  for (const k of SECRET_KEYS) {
+    setSecretNamespace(...from); const v = await getSecret(k);
+    if (v != null) { setSecretNamespace(...to); await setSecret(k, v); }
+  }
+}
+
 /** Move keys saved before accounts existed into the first user's namespace. */
 export async function adoptLegacySecrets(_userId: string) {
-  for (const k of ['bitget', 'bittime', 'alpaca', 'pluang-mcp']) {
+  for (const k of SECRET_KEYS) {
     const v = await rawGet(k);
     if (v != null && !v.startsWith('enc1:')) { await setSecret(k, v); await rawSet(k, null); }
   }

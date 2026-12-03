@@ -3,7 +3,7 @@
  *
  * The password never leaves the device: the browser derives a login key from it
  * (PBKDF2-SHA256, 310k, salt "finplan-cloud-login:<email>") and sends only that; the server hashes it again (scrypt).
- * The data itself stays end-to-end encrypted with the sync password (sync.ts), so the server only stores ciphertext.
+ * The FinPlan data itself is stored by serverData.ts; the legacy end-to-end encrypted copies (sync.ts) stay readable.
  * The session token is kept on this device (localStorage) for 30 days, renewed while in use.
  */
 import type { CloudFile, CloudStore } from './claudeCloud';
@@ -27,6 +27,11 @@ export function serverAvailable(): boolean {
   } catch { return false; }
 }
 
+/** Inside Claude (artifact): no network, FinPlan reaches the server through the FinPlan Cloud connector. */
+export const inClaude = () => { try { return !!(window as any).claude?.use; } catch { return false; } };
+/** FinPlan data lives on the server: on the website and inside Claude. Desktop/phone builds keep the local vault. */
+export const serverMode = () => serverAvailable() || inClaude();
+
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
 export async function loginKey(email: string, password: string): Promise<string> {
   const e = email.trim().toLowerCase();
@@ -34,7 +39,7 @@ export async function loginKey(email: string, password: string): Promise<string>
   return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(`finplan-cloud-login:${e}`), iterations: 310_000 }, base, 256));
 }
 
-async function call(path: string, init: RequestInit = {}, authed = true): Promise<Response> {
+export async function call(path: string, init: RequestInit = {}, authed = true): Promise<Response> {
   const s = session();
   if (authed && !s) throw new CloudAuthError();
   let r: Response;

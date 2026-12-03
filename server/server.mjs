@@ -1,23 +1,23 @@
 /**
- * FinPlan Cloud: a tiny sync server for the FinPlan website (email + password accounts).
- * Zero dependencies (Node 20+ built-ins only).
+ * FinPlan Cloud: the FinPlan server (email + password accounts, SQLite storage). Zero npm dependencies (Node 22 `node:sqlite`).
  *
- * What it stores: the SAME end-to-end encrypted FinPlan sync files the app used to put in Google Drive
- * (AES-256-GCM, encrypted on the device with the sync password). The server never sees your data in clear,
- * never sees your password (the browser sends a PBKDF2-derived login key, which is hashed again here with scrypt),
- * and never sees the sync password.
+ * Stores, in one SQLite file (DATA_DIR/finplan.db): accounts, sessions, OAuth clients/tokens, FinPlan data (one row per
+ * record, readable by the server: see docs/SQLITE_SPEC.md) and the legacy end-to-end encrypted sync copies.
+ * The browser sends a PBKDF2-derived login key, which is hashed again here with scrypt: the password never reaches the server.
  *
  *   POST /api/signup   {email, key}           → {token, email}
  *   POST /api/login    {email, key}           → {token, email}
  *   POST /api/logout                          (Bearer)
  *   GET  /api/me                              (Bearer) → {email, files, bytes}
  *   POST /api/password {key, newKey}          (Bearer) → {token}   (other sessions are signed out)
- *   GET  /api/files                           (Bearer) → [{id, name, modifiedTime, size, appProperties}]
- *   POST /api/files    {name?, appProperties, body}       (Bearer) → meta   (create)
- *   GET  /api/files/:id                       (Bearer) → body (text)
- *   PUT  /api/files/:id {name?, appProperties, body}      (Bearer) → meta   (overwrite)
- *   DELETE /api/files/:id                     (Bearer)
+ *   GET  /api/data                            (Bearer) → {rev, data: AppData | null}
+ *   GET  /api/data/rev                        (Bearer) → {rev}
+ *   PUT  /api/data {baseRev?, settings?, upsert?, delete?, replace?}   (Bearer) → {rev}
+ *   DELETE /api/data                          (Bearer) → {rev}     (wipe everything)
+ *   GET  /api/data/export                     (Bearer) → AppData JSON download
+ *   GET|POST /api/files, GET|PUT|DELETE /api/files/:id   (Bearer) legacy encrypted copies
  *   GET  /api/health
+ *   /mcp + /oauth/* + /.well-known/*          Claude connector (OAuth 2.1 + MCP)
  *
  * Sign-up policy (env): ALLOWED_EMAILS="a@x.com,b@y.com" → only those; otherwise SIGNUP=first (default: only the
  * first account, then closed) | open | closed.
@@ -26,45 +26,153 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
+process.umask(0o077);
 const DATA = process.env.DATA_DIR || '/data';
 const PORT = Number(process.env.PORT) || 8080;
 const ALLOWED = (process.env.ALLOWED_EMAILS || '').split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
 const SIGNUP = (process.env.SIGNUP || 'first').toLowerCase();
-const MAX_BODY = 25 * 1024 * 1024;          // one encrypted copy
-const MAX_FILES = 40;                       // per user
-const MAX_BYTES = 250 * 1024 * 1024;        // per user
+const MAX_BODY = 25 * 1024 * 1024;          // one request body / one stored copy
+const MAX_FILES = 40;                       // legacy copies per user
+const MAX_BYTES = 250 * 1024 * 1024;        // legacy copies per user
 const SESSION_DAYS = 30;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 96 * 1024 * 1024 };
+const PART = 200000;                        // max characters per MCP part (data_get serves 150000)
 
-/* ------------------------------------------------------------------ storage */
+/* ------------------------------------------------------------------ storage (SQLite) */
 
-const USERS = path.join(DATA, 'users.json');
-const SESSIONS = path.join(DATA, 'sessions.json');
-const FILES = path.join(DATA, 'files');
-let users = {};     // email → { id, salt, hash, created, fails, lockUntil }
-let sessions = {};  // sha256(token) → { uid, exp, created }
+await fs.mkdir(DATA, { recursive: true, mode: 0o700 });
+const db = new DatabaseSync(path.join(DATA, 'finplan.db'));
+const T = (f) => (r) => (r[f] == null ? null : String(r[f]));
+const N = (f) => (r) => (typeof r[f] === 'number' || (typeof r[f] === 'string' && r[f] !== '') ? (Number.isFinite(+r[f]) ? +r[f] : null) : null);
+/** One map drives every data read/write: key = the row's id field, cols = indexed columns derived from the row (full row JSON lives in `data`). */
+const COLLECTIONS = {
+  accounts:  { key: 'id', cols: { name: T('name'), kind: T('kind'), asset_class: T('assetClass'), grp: T('group'), currency: T('currency'), balance: N('balance'), fx_balance: N('fxBalance'), synced: T('synced'), updated: T('updatedAt') } },
+  txns:      { key: 'id', cols: { date: T('date'), amount: N('amount'), type: T('type'), category: T('category'), account: T('account'), note: T('note') } },
+  budgets:   { key: 'category', cols: { category: T('category'), lim: N('limit') } },
+  goals:     { key: 'id', cols: { name: T('name'), target: N('target'), current: N('current'), target_date: T('targetDate') } },
+  snapshots: { key: 'date', cols: { date: T('date'), net_worth: N('netWorth'), assets: N('assets'), liabilities: N('liabilities') } },
+  holdings:  { key: 'id', cols: { source: T('source'), symbol: T('symbol'), asset_class: T('assetClass'), qty: N('qty'), avg_price: N('avgPrice'), price: N('price'), currency: T('currency') } },
+  policies:  { key: 'id', cols: { name: T('name'), insurer: T('insurer'), type: T('type'), coverage: N('coverage'), premium: N('premium'), currency: T('currency') } },
+  devices:   { key: 'id', cols: { name: T('name'), status: T('status'), last_seen: T('lastSeen') } },
+};
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS meta_kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, created TEXT NOT NULL, fails INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0, name TEXT);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, exp INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, name TEXT, redirect_uris TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth_tokens (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, exp INTEGER NOT NULL, client TEXT);
+CREATE TABLE IF NOT EXISTS sync_files (id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT, app_properties TEXT, modified TEXT, size INTEGER, body TEXT);
+CREATE TABLE IF NOT EXISTS user_data (uid TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, rev INTEGER NOT NULL DEFAULT 0, settings TEXT, version INTEGER, updated TEXT);
+CREATE TABLE IF NOT EXISTS accounts (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, kind TEXT, asset_class TEXT, grp TEXT, currency TEXT, balance REAL, fx_balance REAL, synced TEXT, updated TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS txns (uid TEXT NOT NULL, id TEXT NOT NULL, date TEXT, amount REAL, type TEXT, category TEXT, account TEXT, note TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE INDEX IF NOT EXISTS txns_date ON txns(uid, date);
+CREATE TABLE IF NOT EXISTS holdings (uid TEXT NOT NULL, id TEXT NOT NULL, source TEXT, symbol TEXT, asset_class TEXT, qty REAL, avg_price REAL, price REAL, currency TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS budgets (uid TEXT NOT NULL, id TEXT NOT NULL, category TEXT, lim REAL, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS goals (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, target REAL, current REAL, target_date TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS snapshots (uid TEXT NOT NULL, id TEXT NOT NULL, date TEXT, net_worth REAL, assets REAL, liabilities REAL, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS policies (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, insurer TEXT, type TEXT, coverage REAL, premium REAL, currency TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS devices (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, status TEXT, last_seen TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS audit (at TEXT NOT NULL, uid TEXT, event TEXT NOT NULL, detail TEXT);`);
 
-async function readJson(p, d) { try { return JSON.parse(await fs.readFile(p, 'utf8')); } catch { return d; } }
-async function writeAtomic(p, text) {
-  const tmp = `${p}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  await fs.writeFile(tmp, text, { mode: 0o600 }); await fs.rename(tmp, p);
+const stmts = new Map(); // sql → prepared statement
+const st = (sql) => { let s = stmts.get(sql); if (!s) stmts.set(sql, (s = db.prepare(sql))); return s; };
+const one = (sql, ...a) => st(sql).get(...a);
+const all = (sql, ...a) => st(sql).all(...a);
+const run = (sql, ...a) => st(sql).run(...a);
+const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+for (const [name, c] of Object.entries(COLLECTIONS)) {
+  const cols = [...Object.keys(c.cols), 'rev', 'data'];
+  c.upsert = db.prepare(`INSERT INTO ${name} (uid, id, ${cols}) VALUES (${Array(cols.length + 2).fill('?')}) ON CONFLICT(uid, id) DO UPDATE SET ${cols.map((x) => `${x}=excluded.${x}`)}`);
+  c.del = db.prepare(`DELETE FROM ${name} WHERE uid=? AND id=?`);
+  c.clear = db.prepare(`DELETE FROM ${name} WHERE uid=?`);
+  c.all = db.prepare(`SELECT data FROM ${name} WHERE uid=? ORDER BY rowid`);
 }
-let saving = Promise.resolve();
-const saveUsers = () => (saving = saving.then(() => writeAtomic(USERS, JSON.stringify(users))).catch((e) => console.error('save users', e)));
-const saveSessions = () => (saving = saving.then(() => writeAtomic(SESSIONS, JSON.stringify(sessions))).catch((e) => console.error('save sessions', e)));
+const audit = (uid, event, detail) => run('INSERT INTO audit (at, uid, event, detail) VALUES (?,?,?,?)', new Date().toISOString(), uid, event, JSON.stringify(detail));
 
-const userDir = (uid) => path.join(FILES, uid);
-const fileOf = (uid, id) => path.join(userDir(uid), `${id}.json`);
-async function listFiles(uid) {
-  let names = []; try { names = await fs.readdir(userDir(uid)); } catch { return []; }
-  const out = [];
-  for (const n of names) if (/^[a-f0-9]{24}\.json$/.test(n)) {
-    const f = await readJson(path.join(userDir(uid), n), null);
-    if (f) out.push({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, size: f.size, appProperties: f.appProperties || {} });
+/* ---- legacy sync copies */
+const fileMeta = (r) => ({ id: r.id, name: r.name, modifiedTime: r.modified, size: r.size, appProperties: JSON.parse(r.app_properties || '{}') });
+const listFiles = (uid) => all('SELECT id, name, app_properties, modified, size FROM sync_files WHERE uid=? ORDER BY modified DESC', uid).map(fileMeta);
+const usage = (uid) => { const u = one('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM sync_files WHERE uid=?', uid); return { files: u.n, bytes: u.bytes }; };
+
+/* ---- FinPlan data */
+function readData(uid) {
+  const ud = one('SELECT rev, settings FROM user_data WHERE uid=?', uid);
+  if (!ud || ud.settings == null) return { rev: ud?.rev ?? 0, data: null };
+  const data = { version: 1, settings: JSON.parse(ud.settings) };
+  for (const [name, c] of Object.entries(COLLECTIONS)) data[name] = c.all.all(uid).map((r) => JSON.parse(r.data));
+  return { rev: ud.rev, data };
+}
+const revOf = (uid) => one('SELECT rev FROM user_data WHERE uid=?', uid)?.rev ?? 0;
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const goodKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 100;
+/** Validates a PUT body, then applies it in ONE transaction. `wipe` = DELETE /api/data. Returns {rev}. */
+function applyData(uid, b, wipe = false) {
+  if (!isObj(b)) throw new HttpError(400, 'Bad request');
+  if (b.settings !== undefined && !isObj(b.settings)) throw new HttpError(400, 'settings must be an object');
+  const ops = {}; // collection → { up: row[], del: id[] }
+  for (const [field, kind] of [['upsert', 'up'], ['delete', 'del']]) {
+    if (b[field] === undefined) continue;
+    if (!isObj(b[field])) throw new HttpError(400, `${field} must be an object`);
+    for (const [name, list] of Object.entries(b[field])) {
+      const c = COLLECTIONS[name];
+      if (!c) throw new HttpError(400, `Unknown collection ${name}`);
+      if (!Array.isArray(list)) throw new HttpError(400, `${field}.${name} must be an array`);
+      for (const x of list) if (kind === 'up' ? !isObj(x) || !goodKey(x[c.key]) : !goodKey(x)) throw new HttpError(400, `Bad ${name} ${kind === 'up' ? 'row' : 'id'}`);
+      (ops[name] ??= { up: [], del: [] })[kind] = list;
+    }
   }
-  return out.sort((a, z) => (z.modifiedTime || '').localeCompare(a.modifiedTime || ''));
+  const counts = { up: 0, del: 0, settings: b.settings !== undefined, replace: !!(b.replace || wipe) };
+  const rev = tx(() => {
+    run('INSERT INTO user_data (uid) VALUES (?) ON CONFLICT(uid) DO NOTHING', uid);
+    const cur = one('SELECT rev, settings FROM user_data WHERE uid=?', uid);
+    const rev = cur.rev + 1;
+    if (counts.replace) for (const c of Object.values(COLLECTIONS)) c.clear.run(uid);
+    for (const [name, o] of Object.entries(ops)) {
+      const c = COLLECTIONS[name];
+      for (const id of o.del || []) c.del.run(uid, id);
+      for (const r of o.up || []) c.upsert.run(uid, r[c.key], ...Object.values(c.cols).map((f) => f(r)), rev, JSON.stringify(r));
+      counts.up += o.up?.length || 0; counts.del += o.del?.length || 0;
+    }
+    const settings = wipe ? null : b.settings !== undefined ? JSON.stringify(b.settings) : cur.settings;
+    run('UPDATE user_data SET rev=?, settings=?, version=1, updated=? WHERE uid=?', rev, settings, new Date().toISOString(), uid);
+    audit(uid, wipe ? 'data.delete' : 'data.put', counts);
+    return rev;
+  });
+  return { rev };
 }
+
+/* ---- backups (VACUUM INTO, newest 14 kept) and one-time import of the old JSON files */
+async function backup() {
+  const dir = path.join(DATA, 'backups'); await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const f = path.join(dir, `finplan-${new Date().toISOString().slice(0, 10)}.db`);
+  await fs.rm(f, { force: true }); run('VACUUM INTO ?', f);
+  for (const n of (await fs.readdir(dir)).filter((x) => /^finplan-\d{4}-\d\d-\d\d\.db$/.test(x)).sort().slice(0, -14)) await fs.rm(path.join(dir, n), { force: true });
+}
+async function migrateJson() {
+  if (one("SELECT v FROM meta_kv WHERE k='schema_version'")) return;
+  const readJson = async (p, d) => { try { return JSON.parse(await fs.readFile(p, 'utf8')); } catch { return d; } };
+  const users = await readJson(path.join(DATA, 'users.json'), {}), sessions = await readJson(path.join(DATA, 'sessions.json'), {});
+  const oauth = { clients: {}, tokens: {}, ...(await readJson(path.join(DATA, 'oauth.json'), {})) };
+  const FILES = path.join(DATA, 'files'), files = [];
+  for (const uid of await fs.readdir(FILES).catch(() => []))
+    for (const n of await fs.readdir(path.join(FILES, uid)).catch(() => []))
+      if (/^[a-f0-9]{24}\.json$/.test(n)) { const f = await readJson(path.join(FILES, uid, n), null); if (f && f.id === n.slice(0, -5) && typeof f.body === 'string') files.push({ uid, ...f }); }
+  tx(() => {
+    for (const [email, u] of Object.entries(users)) run('INSERT OR IGNORE INTO users (id, email, salt, hash, created, fails, lock_until) VALUES (?,?,?,?,?,?,?)', u.id, email, u.salt, u.hash, u.created || new Date().toISOString(), u.fails || 0, u.lockUntil || 0);
+    const ids = new Set(all('SELECT id FROM users').map((r) => r.id));
+    for (const [h, s] of Object.entries(sessions)) if (ids.has(s.uid)) run('INSERT OR IGNORE INTO sessions VALUES (?,?,?,?)', h, s.uid, s.exp, s.created || 0);
+    for (const [id, c] of Object.entries(oauth.clients)) run('INSERT OR IGNORE INTO oauth_clients VALUES (?,?,?,?)', id, c.name || null, JSON.stringify(c.redirect_uris || []), c.created || 0);
+    for (const [h, t] of Object.entries(oauth.tokens)) if (ids.has(t.uid)) run('INSERT OR IGNORE INTO oauth_tokens VALUES (?,?,?,?,?)', h, t.uid, t.kind, t.exp, t.client || null);
+    for (const f of files) if (ids.has(f.uid)) run('INSERT OR IGNORE INTO sync_files VALUES (?,?,?,?,?,?,?)', f.id, f.uid, f.name ?? null, JSON.stringify(f.appProperties || {}), f.modifiedTime || null, f.size ?? Buffer.byteLength(f.body), f.body);
+  });
+  for (const n of ['users.json', 'sessions.json', 'oauth.json', 'files']) if (await fs.stat(path.join(DATA, n)).catch(() => null)) await fs.rename(path.join(DATA, n), path.join(DATA, `${n}.migrated`)).catch((e) => console.error('rename', n, e.message));
+  run("INSERT OR REPLACE INTO meta_kv VALUES ('schema_version', '1')");
+  console.log(`migrated JSON storage: ${Object.keys(users).length} user(s), ${files.length} copy(ies)`);
+}
+await migrateJson();
+await backup().catch((e) => console.error('backup', e.message));
 
 /* ------------------------------------------------------------------ crypto helpers */
 
@@ -75,8 +183,7 @@ const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
 
 function newSession(uid) {
   const token = crypto.randomBytes(32).toString('base64url');
-  sessions[sha(token)] = { uid, exp: Date.now() + SESSION_DAYS * 864e5, created: Date.now() };
-  saveSessions();
+  run('INSERT INTO sessions VALUES (?,?,?,?)', sha(token), uid, Date.now() + SESSION_DAYS * 864e5, Date.now());
   return token;
 }
 
@@ -88,7 +195,14 @@ function limited(ip, max = 10, windowMs = 15 * 60e3) {
   if (!b || b.reset < now) { b = { n: 0, reset: now + windowMs }; buckets.set(ip, b); }
   b.n++; return b.n > max;
 }
-setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k); for (const [k, s] of Object.entries(sessions)) if (s.exp < now) delete sessions[k]; }, 10 * 60e3).unref();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k);
+  for (const [k, c] of codes) if (c.exp < now) codes.delete(k);
+  for (const m of [uploads, snaps]) for (const [k, u] of m) if (u.exp < now) m.delete(k);
+  run('DELETE FROM sessions WHERE exp<?', now); run('DELETE FROM oauth_tokens WHERE exp<?', now);
+}, 10 * 60e3).unref();
+setInterval(() => backup().catch((e) => console.error('backup', e.message)), 864e5).unref();
 
 /* ------------------------------------------------------------------ http */
 
@@ -96,10 +210,13 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const KEY = /^[a-f0-9]{64}$/;
 const FILE_ID = /^[a-f0-9]{24}$/;
+const codes = new Map();   // OAuth: sha(code) → {uid, client, redirect, challenge, exp, scope}
+const uploads = new Map(); // MCP upload id → {uid, parts:[], size, exp}
+const snaps = new Map();   // uid → {rev, text, exp}: data_get snapshot so all parts come from one revision
 
-function send(res, status, body, type = 'application/json') {
+function send(res, status, body, type = 'application/json', extra = {}) {
   const text = type === 'application/json' ? JSON.stringify(body) : body;
-  res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra });
   res.end(text);
 }
 function readBody(req, limit) {
@@ -118,22 +235,22 @@ async function json(req, limit = 64 * 1024) {
 const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 function auth(req) {
   const m = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(req.headers.authorization || '');
-  const s = m && sessions[sha(m[1])];
+  const sid = m && sha(m[1]);
+  const s = sid && one('SELECT s.uid, s.exp, u.email FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
   if (!s || s.exp < Date.now()) throw new HttpError(401, 'Signed out. Sign in again.');
-  if (s.exp - Date.now() < (SESSION_DAYS / 2) * 864e5) { s.exp = Date.now() + SESSION_DAYS * 864e5; saveSessions(); } // sliding
-  const email = Object.keys(users).find((e) => users[e].id === s.uid);
-  if (!email) throw new HttpError(401, 'Signed out. Sign in again.');
-  return { uid: s.uid, email, sid: sha(m[1]) };
+  if (s.exp - Date.now() < (SESSION_DAYS / 2) * 864e5) run('UPDATE sessions SET exp=? WHERE token_hash=?', Date.now() + SESSION_DAYS * 864e5, sid); // sliding
+  return { uid: s.uid, email: s.email, sid };
 }
 function cleanMeta(b) {
   const props = {};
   if (b.appProperties && typeof b.appProperties === 'object') for (const [k, v] of Object.entries(b.appProperties).slice(0, 12)) if (/^[A-Za-z0-9_]{1,40}$/.test(k)) props[k] = String(v).slice(0, 200);
   return { name: typeof b.name === 'string' ? b.name.slice(0, 120) : undefined, appProperties: props };
 }
+const userCount = () => one('SELECT COUNT(*) AS n FROM users').n;
 function signupAllowed(email) {
   if (ALLOWED.length) return ALLOWED.includes(email);
   if (SIGNUP === 'open') return true;
-  if (SIGNUP === 'first') return Object.keys(users).length === 0;
+  if (SIGNUP === 'first') return userCount() === 0;
   return false;
 }
 
@@ -166,48 +283,42 @@ async function marketChart(res, sym, q, ip) {
   res.writeHead(r.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(r.body);
 }
 
-async function putFile(uid, id, b) {
+function putFile(uid, id, b) {
   if (typeof b.body !== 'string' || !b.body) throw new HttpError(400, 'Empty file');
   if (id && !FILE_ID.test(id)) throw new HttpError(404, 'Not found');
-  const existing = await listFiles(uid);
-  const fid = id || crypto.randomBytes(12).toString('hex');
-  if (id && !existing.some((f) => f.id === id)) throw new HttpError(404, 'Not found');
-  if (!id && existing.length >= MAX_FILES) throw new HttpError(507, 'Too many copies stored');
+  const prev = id && one('SELECT name FROM sync_files WHERE uid=? AND id=?', uid, id);
+  if (id && !prev) throw new HttpError(404, 'Not found');
+  const fid = id || crypto.randomBytes(12).toString('hex'), u = usage(uid);
+  if (!id && u.files >= MAX_FILES) throw new HttpError(507, 'Too many copies stored');
   const size = Buffer.byteLength(b.body);
   if (size > MAX_BODY) throw new HttpError(413, 'Too large');
-  if (existing.filter((f) => f.id !== fid).reduce((s, f) => s + (f.size || 0), 0) + size > MAX_BYTES) throw new HttpError(507, 'Storage full');
-  const meta = cleanMeta(b);
-  const prev = id ? await readJson(fileOf(uid, id), {}) : {};
-  const rec = { id: fid, name: meta.name ?? prev.name, appProperties: meta.appProperties, modifiedTime: new Date().toISOString(), size, body: b.body };
-  await fs.mkdir(userDir(uid), { recursive: true, mode: 0o700 });
-  await writeAtomic(fileOf(uid, fid), JSON.stringify(rec));
-  const { body, ...out } = rec; return out;
+  if (one('SELECT COALESCE(SUM(size), 0) AS n FROM sync_files WHERE uid=? AND id<>?', uid, fid).n + size > MAX_BYTES) throw new HttpError(507, 'Storage full');
+  const meta = cleanMeta(b), modified = new Date().toISOString();
+  run('INSERT INTO sync_files VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, app_properties=excluded.app_properties, modified=excluded.modified, size=excluded.size, body=excluded.body',
+    fid, uid, meta.name ?? prev?.name ?? null, JSON.stringify(meta.appProperties), modified, size, b.body);
+  return { id: fid, name: meta.name ?? prev?.name, appProperties: meta.appProperties, modifiedTime: modified, size };
 }
 async function verifyLogin(email, key, ip) {
   if (limited(`auth:${ip}`)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
   email = String(email || '').trim().toLowerCase();
   if (!EMAIL.test(email) || !KEY.test(String(key || ''))) throw new HttpError(400, 'Enter a valid email and password');
-  const u = users[email];
-  if (u && u.lockUntil > Date.now()) throw new HttpError(429, 'Too many wrong passwords. Wait 15 minutes.');
+  const u = one('SELECT id, salt, hash, fails, lock_until FROM users WHERE email=?', email);
+  if (u && u.lock_until > Date.now()) throw new HttpError(429, 'Too many wrong passwords. Wait 15 minutes.');
   const h = await scrypt(key, u ? u.salt : DUMMY_SALT);
   if (!u || !same(h, u.hash)) {
-    if (u) { u.fails = (u.fails || 0) + 1; if (u.fails >= 8) { u.lockUntil = Date.now() + 15 * 60e3; u.fails = 0; } saveUsers(); }
+    if (u) { const f = (one('SELECT fails FROM users WHERE id=?', u.id).fails || 0) + 1; run('UPDATE users SET fails=?, lock_until=? WHERE id=?', f >= 8 ? 0 : f, f >= 8 ? Date.now() + 15 * 60e3 : 0, u.id); }
     throw new HttpError(401, 'Wrong email or password');
   }
-  if (u.fails) { u.fails = 0; saveUsers(); }
+  if (u.fails) run('UPDATE users SET fails=0 WHERE id=?', u.id);
   return { uid: u.id, email };
 }
 
 /* ------------------------------------------------------------------ OAuth 2.1 + MCP (FinPlan Cloud as a Claude connector) */
 // Claude (claude.ai → Settings → Connectors → Add custom connector → https://<site>/mcp) registers itself (RFC 7591),
 // sends you to /oauth/authorize (sign in with your FinPlan Cloud email + password, PKCE S256), and then calls the
-// MCP tools below with a 1-hour access token (refresh token 30 days, rotated). Tools only move the SAME end-to-end
-// encrypted copies as /api/files: neither Claude nor this server can read your FinPlan data.
-const OAUTH = path.join(DATA, 'oauth.json');
-let oauth = { clients: {}, tokens: {} }; // clients: id → {redirect_uris, name, created}; tokens: sha(token) → {uid, kind, exp, client}
-const codes = new Map();   // sha(code) → {uid, client, redirect, challenge, exp, scope}
-const uploads = new Map(); // upload id → {uid, parts:[], size, exp}
-const saveOauth = () => (saving = saving.then(() => writeAtomic(OAUTH, JSON.stringify(oauth))).catch((e) => console.error('save oauth', e)));
+// MCP tools below with a 1-hour access token (refresh token 30 days, rotated). The tools read/write the user's FinPlan
+// data (data_get/data_put/data_rev) and the legacy encrypted copies.
+const clientOf = (id) => { const r = one('SELECT name, redirect_uris FROM oauth_clients WHERE id=?', String(id || '')); return r && { name: r.name, redirect_uris: JSON.parse(r.redirect_uris) }; };
 const ACCESS_TTL = 3600e3, REFRESH_TTL = 30 * 864e5;
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.SITE_ADDRESS ? `https://${process.env.SITE_ADDRESS}` : '')).replace(/\/$/, '');
 const originOf = (req) => PUBLIC_URL || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
@@ -219,18 +330,10 @@ const PAGE_HEADERS = {
 };
 function issueTokens(uid, client, scope) {
   const access = crypto.randomBytes(32).toString('base64url'), refresh = crypto.randomBytes(32).toString('base64url');
-  oauth.tokens[sha(access)] = { uid, kind: 'access', exp: Date.now() + ACCESS_TTL, client };
-  oauth.tokens[sha(refresh)] = { uid, kind: 'refresh', exp: Date.now() + REFRESH_TTL, client };
-  saveOauth();
+  run('INSERT INTO oauth_tokens VALUES (?,?,?,?,?)', sha(access), uid, 'access', Date.now() + ACCESS_TTL, client);
+  run('INSERT INTO oauth_tokens VALUES (?,?,?,?,?)', sha(refresh), uid, 'refresh', Date.now() + REFRESH_TTL, client);
   return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL / 1000, refresh_token: refresh, scope: scope || 'finplan' };
 }
-setInterval(() => {
-  const now = Date.now(); let ch = false;
-  for (const [k, t] of Object.entries(oauth.tokens)) if (t.exp < now) { delete oauth.tokens[k]; ch = true; }
-  for (const [k, c] of codes) if (c.exp < now) codes.delete(k);
-  for (const [k, u] of uploads) if (u.exp < now) uploads.delete(k);
-  if (ch) saveOauth();
-}, 10 * 60e3).unref();
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function authorizePage(q, client, error) {
   const hidden = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource'].map((k) => `<input type="hidden" name="${k}" value="${esc(q.get(k))}">`).join('');
@@ -240,8 +343,8 @@ function authorizePage(q, client, error) {
 label{display:block;font-size:13px;color:#4a5865;margin-top:12px}input[type=email],input[type=password]{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid #d5dde3;border-radius:10px;font:inherit;margin-top:4px}
 button{width:100%;margin-top:18px;padding:11px;border:0;border-radius:10px;background:#0f766e;color:#fff;font:600 15px system-ui;cursor:pointer}button:disabled{opacity:.6}
 .err{color:#b42318;font-size:13px;min-height:18px;margin-top:10px}ul{padding-left:18px;font-size:13px;color:#4a5865}</style></head>
-<body><main class="card"><h1>Connect FinPlan Cloud</h1><div class="m"><b>${esc(client.name || 'Claude')}</b> wants to sync your FinPlan data.</div>
-<ul><li>It can list, read and save your <b>encrypted</b> FinPlan sync copies.</li><li>It can't read your data: only your sync password opens it, on your devices.</li></ul>
+<body><main class="card"><h1>Connect FinPlan Cloud</h1><div class="m"><b>${esc(client.name || 'Claude')}</b> wants to access your FinPlan data.</div>
+<ul><li>It can read and save your FinPlan data stored on this server (accounts, transactions, holdings, goals, budgets).</li><li>It never sees your password.</li></ul>
 <form id="f" autocomplete="on">${hidden}<label>FinPlan Cloud email<input type="email" name="email" autocomplete="username" required></label>
 <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
 <button id="b" type="submit">Sign in &amp; allow</button><div class="err" id="e">${esc(error || '')}</div></form>
@@ -274,18 +377,19 @@ async function handleOAuth(req, res, p, m, ip) {
   if (p === '/oauth/authorize.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }); return res.end(AUTHORIZE_JS); }
   if (p === '/oauth/register' && m === 'POST') {
     if (limited(`reg:${ip}`, 20, 60 * 60e3)) return oauthError(res, 429, 'slow_down', 'Too many registrations');
-    if (Object.keys(oauth.clients).length > 500) return oauthError(res, 400, 'invalid_client_metadata', 'Too many clients');
+    if (one('SELECT COUNT(*) AS n FROM oauth_clients').n > 500) return oauthError(res, 400, 'invalid_client_metadata', 'Too many clients');
     const b = Object.fromEntries(await readForm(req));
     const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.map(String) : [];
     if (!uris.length || uris.length > 10 || uris.some((u) => { try { const x = new URL(u); return !(x.protocol === 'https:' || (x.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(x.hostname))) || x.hash; } catch { return true; } }))
       return oauthError(res, 400, 'invalid_redirect_uri', 'redirect_uris must be https (or http://localhost)');
     const id = 'fpc_' + crypto.randomBytes(16).toString('hex');
-    oauth.clients[id] = { redirect_uris: uris, name: String(b.client_name || 'MCP client').slice(0, 80), created: Date.now() }; saveOauth();
-    console.log(`oauth client registered ${id} (${oauth.clients[id].name})`);
-    return send(res, 201, { client_id: id, client_id_issued_at: Math.floor(Date.now() / 1000), client_name: oauth.clients[id].name, redirect_uris: uris, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' });
+    const cname = String(b.client_name || 'MCP client').slice(0, 80);
+    run('INSERT INTO oauth_clients VALUES (?,?,?,?)', id, cname, JSON.stringify(uris), Date.now());
+    console.log(`oauth client registered ${id} (${cname})`);
+    return send(res, 201, { client_id: id, client_id_issued_at: Math.floor(Date.now() / 1000), client_name: cname, redirect_uris: uris, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' });
   }
   if (p === '/oauth/authorize' && m === 'GET') {
-    const q = new URL(req.url, 'http://x').searchParams; const client = oauth.clients[q.get('client_id') || ''];
+    const q = new URL(req.url, 'http://x').searchParams; const client = clientOf(q.get('client_id'));
     const page = (code, html) => { res.writeHead(code, { ...PAGE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); };
     if (!client || !client.redirect_uris.includes(q.get('redirect_uri') || '')) return page(400, '<!doctype html><title>FinPlan Cloud</title><p>This sign-in link is not valid (unknown app or redirect). Remove and add the FinPlan Cloud connector again.</p>');
     if (q.get('response_type') !== 'code' || !q.get('code_challenge') || (q.get('code_challenge_method') || 'S256') !== 'S256') {
@@ -296,7 +400,7 @@ async function handleOAuth(req, res, p, m, ip) {
   }
   if (p === '/oauth/approve' && m === 'POST') {
     const b = await json(req);
-    const client = oauth.clients[b.client_id || ''];
+    const client = clientOf(b.client_id);
     if (!client || !client.redirect_uris.includes(b.redirect_uri)) throw new HttpError(400, 'Unknown app. Add the connector again.');
     if (!/^[A-Za-z0-9_-]{43,128}$/.test(String(b.code_challenge || ''))) throw new HttpError(400, 'Bad PKCE challenge');
     const who = await verifyLogin(b.email, b.key, ip);
@@ -315,66 +419,91 @@ async function handleOAuth(req, res, p, m, ip) {
       return send(res, 200, issueTokens(c.uid, c.client, c.scope));
     }
     if (g === 'refresh_token') {
-      const k = sha(String(f.get('refresh_token') || '')); const t = oauth.tokens[k];
+      const k = sha(String(f.get('refresh_token') || '')); const t = one('SELECT uid, kind, exp, client FROM oauth_tokens WHERE token_hash=?', k);
       if (!t || t.kind !== 'refresh' || t.exp < Date.now() || (f.get('client_id') && t.client !== f.get('client_id'))) return oauthError(res, 400, 'invalid_grant', 'Sign in again');
-      delete oauth.tokens[k];
+      run('DELETE FROM oauth_tokens WHERE token_hash=?', k);
       return send(res, 200, issueTokens(t.uid, t.client));
     }
     return oauthError(res, 400, 'unsupported_grant_type', 'Use authorization_code or refresh_token');
   }
-  if (p === '/oauth/revoke' && m === 'POST') { const f = await readForm(req); delete oauth.tokens[sha(String(f.get('token') || ''))]; saveOauth(); return send(res, 200, {}); }
+  if (p === '/oauth/revoke' && m === 'POST') { const f = await readForm(req); run('DELETE FROM oauth_tokens WHERE token_hash=?', sha(String(f.get('token') || ''))); return send(res, 200, {}); }
   return null;
 }
 
+const RO = { readOnlyHint: true };
 const MCP_TOOLS = [
-  { name: 'whoami', title: 'Which FinPlan Cloud account', description: 'The FinPlan Cloud account (email) this connector is signed in to, and how many encrypted copies it holds.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
-  { name: 'list_sync_copies', title: 'List encrypted FinPlan copies', description: 'Lists the end-to-end encrypted FinPlan sync copies (one per FinPlan user): id, name, modifiedTime, size, appProperties {rev, device, user, accountName}. The contents are ciphertext only.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
-  { name: 'read_sync_copy', title: 'Read an encrypted copy (in parts)', description: 'Returns part of an encrypted copy: {size, offset, data}. Call with offset 0, then offset+data.length until offset reaches size. Max 200000 characters per call.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: 200000 } }, required: ['id'] }, annotations: { readOnlyHint: true } },
-  { name: 'write_sync_copy', title: 'Save an encrypted copy (in parts)', description: 'Uploads an encrypted copy in parts of at most 200000 characters. First call: no upload_id (one is returned). Last call: done=true with appProperties, optional name, and id to overwrite an existing copy (omit id to create one). Returns the saved copy\'s metadata.', inputSchema: { type: 'object', properties: { upload_id: { type: 'string' }, data: { type: 'string', maxLength: 200000 }, done: { type: 'boolean' }, id: { type: 'string' }, name: { type: 'string' }, appProperties: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['data'] }, annotations: { readOnlyHint: false, destructiveHint: false } },
-  { name: 'market_chart', title: 'Market chart data', description: 'Price history for one market symbol (Yahoo Finance symbols, e.g. ^JKSE, ^N225, ^GDAXI, EIDO, GC=F): returns Yahoo chart JSON {chart:{result:[{meta, timestamp, indicators}]}}. range: 1d 5d 1mo 3mo 6mo ytd 1y 5y; interval: 5m 30m 1d 1wk.', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, range: { type: 'string' }, interval: { type: 'string' } }, required: ['symbol'] }, annotations: { readOnlyHint: true } },
+  { name: 'whoami', title: 'Which FinPlan Cloud account', description: 'The FinPlan Cloud account (email) this connector is signed in to, how many legacy encrypted copies it holds, and the FinPlan data revision.', inputSchema: { type: 'object', properties: {} }, annotations: RO },
+  { name: 'data_rev', title: 'FinPlan data revision', description: 'Returns {rev}: the revision number of the FinPlan data on the server (cheap change check).', inputSchema: { type: 'object', properties: {} }, annotations: RO },
+  { name: 'data_get', title: 'Read the FinPlan data (in parts)', description: 'Returns part of JSON.stringify({rev, data}) where data is the whole FinPlan AppData (or null if none yet): {rev, size, offset, data}. Call with offset 0, then offset+data.length until offset reaches size. Max 150000 characters per call.', inputSchema: { type: 'object', properties: { offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: 150000 } } }, annotations: RO },
+  { name: 'data_put', title: 'Save FinPlan data (in parts)', description: 'Uploads a JSON string in parts of at most 200000 characters: {baseRev?, settings?, upsert?: {collection: rows[]}, delete?: {collection: ids[]}, replace?: boolean} (same as PUT /api/data). First call: no upload_id (one is returned). Last call: done=true; returns {rev}.', inputSchema: { type: 'object', properties: { upload_id: { type: 'string' }, data: { type: 'string', maxLength: PART }, done: { type: 'boolean' } }, required: ['data'] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'list_sync_copies', title: 'List encrypted FinPlan copies', description: 'Lists the legacy end-to-end encrypted FinPlan sync copies (one per FinPlan user): id, name, modifiedTime, size, appProperties {rev, device, user, accountName}. The contents are ciphertext only.', inputSchema: { type: 'object', properties: {} }, annotations: RO },
+  { name: 'read_sync_copy', title: 'Read an encrypted copy (in parts)', description: 'Returns part of an encrypted copy: {size, offset, data}. Call with offset 0, then offset+data.length until offset reaches size. Max 200000 characters per call.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: PART } }, required: ['id'] }, annotations: RO },
+  { name: 'write_sync_copy', title: 'Save an encrypted copy (in parts)', description: 'Uploads an encrypted copy in parts of at most 200000 characters. First call: no upload_id (one is returned). Last call: done=true with appProperties, optional name, and id to overwrite an existing copy (omit id to create one). Returns the saved copy\'s metadata.', inputSchema: { type: 'object', properties: { upload_id: { type: 'string' }, data: { type: 'string', maxLength: PART }, done: { type: 'boolean' }, id: { type: 'string' }, name: { type: 'string' }, appProperties: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['data'] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'market_chart', title: 'Market chart data', description: 'Price history for one market symbol (Yahoo Finance symbols, e.g. ^JKSE, ^N225, ^GDAXI, EIDO, GC=F): returns Yahoo chart JSON {chart:{result:[{meta, timestamp, indicators}]}}. range: 1d 5d 1mo 3mo 6mo ytd 1y 5y; interval: 5m 30m 1d 1wk.', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, range: { type: 'string' }, interval: { type: 'string' } }, required: ['symbol'] }, annotations: RO },
   { name: 'delete_sync_copy', title: 'Delete an encrypted copy', description: 'Deletes one encrypted copy by id.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, annotations: { readOnlyHint: false, destructiveHint: true } },
 ];
+/** Parts protocol, download side: a slice of `text` as {size, offset, data}. */
+function partsOut(text, a, max) {
+  const off = Math.max(0, Number(a.offset) || 0), len = Math.min(max, Math.max(1, Number(a.length) || max));
+  return { size: text.length, offset: off, data: text.slice(off, off + len) };
+}
+/** Parts protocol, upload side: collects `data` parts; returns {upload_id, received} until `done`, then {upload_id, text}. */
+function partsIn(uid, a) {
+  if (typeof a.data !== 'string' || a.data.length > PART) throw new HttpError(400, `data must be a string of at most ${PART} characters`);
+  let up = a.upload_id ? uploads.get(String(a.upload_id)) : null;
+  if (a.upload_id && (!up || up.uid !== uid)) throw new HttpError(400, 'Upload expired. Start again.');
+  const id = a.upload_id || crypto.randomBytes(12).toString('hex');
+  if (!up) { if ([...uploads.values()].filter((u) => u.uid === uid).length > 5) throw new HttpError(429, 'Too many uploads in progress'); up = { uid, parts: [], size: 0 }; uploads.set(id, up); }
+  up.parts.push(a.data); up.size += a.data.length; up.exp = Date.now() + 10 * 60e3;
+  if (up.size > MAX_BODY) { uploads.delete(id); throw new HttpError(413, 'Too large'); }
+  if (!a.done) return { upload_id: id, received: up.size };
+  uploads.delete(id);
+  return { upload_id: id, text: up.parts.join('') };
+}
+const noCopy = () => new HttpError(404, 'No such copy');
 async function mcpTool(uid, email, name, a = {}) {
-  if (name === 'whoami') { const l = await listFiles(uid); return { email, copies: l.length, bytes: l.reduce((s, f) => s + (f.size || 0), 0) }; }
-  if (name === 'list_sync_copies') return { files: await listFiles(uid) };
+  if (name === 'whoami') return { email, copies: usage(uid).files, bytes: usage(uid).bytes, rev: revOf(uid) };
+  if (name === 'data_rev') return { rev: revOf(uid) };
+  if (name === 'data_get') {
+    let s = snaps.get(uid);
+    if (!s || s.exp < Date.now() || !Number(a.offset)) { const d = readData(uid); s = { rev: d.rev, text: JSON.stringify(d), exp: Date.now() + 60e3 }; snaps.set(uid, s); }
+    return { rev: s.rev, ...partsOut(s.text, a, 150000) };
+  }
+  if (name === 'data_put') {
+    const u = partsIn(uid, a); if (u.text === undefined) return u;
+    let body; try { body = JSON.parse(u.text); } catch { throw new HttpError(400, 'Bad JSON'); }
+    return applyData(uid, body, body?.wipe === true);
+  }
+  if (name === 'list_sync_copies') return { files: listFiles(uid) };
   if (name === 'read_sync_copy') {
-    if (!FILE_ID.test(String(a.id || ''))) throw new HttpError(404, 'No such copy');
-    const f = await readJson(fileOf(uid, a.id), null); if (!f) throw new HttpError(404, 'No such copy');
-    const off = Math.max(0, Number(a.offset) || 0), len = Math.min(200000, Math.max(1, Number(a.length) || 200000));
-    return { id: f.id, size: f.body.length, offset: off, data: f.body.slice(off, off + len), modifiedTime: f.modifiedTime };
+    const f = FILE_ID.test(String(a.id || '')) && one('SELECT id, body, modified FROM sync_files WHERE uid=? AND id=?', uid, a.id); if (!f) throw noCopy();
+    const { size, ...part } = partsOut(f.body, a, PART);
+    return { id: f.id, size, ...part, modifiedTime: f.modified };
   }
   if (name === 'write_sync_copy') {
-    if (typeof a.data !== 'string' || a.data.length > 200000) throw new HttpError(400, 'data must be a string of at most 200000 characters');
-    let up = a.upload_id ? uploads.get(String(a.upload_id)) : null;
-    if (a.upload_id && (!up || up.uid !== uid)) throw new HttpError(400, 'Upload expired. Start again.');
-    if (!up) { if ([...uploads.values()].filter((u) => u.uid === uid).length > 5) throw new HttpError(429, 'Too many uploads in progress'); up = { uid, parts: [], size: 0, exp: Date.now() + 10 * 60e3 }; a.upload_id = crypto.randomBytes(12).toString('hex'); uploads.set(a.upload_id, up); }
-    up.parts.push(a.data); up.size += a.data.length; up.exp = Date.now() + 10 * 60e3;
-    if (up.size > MAX_BODY) { uploads.delete(a.upload_id); throw new HttpError(413, 'Too large'); }
-    if (!a.done) return { upload_id: a.upload_id, received: up.size };
-    uploads.delete(a.upload_id);
-    return { upload_id: a.upload_id, file: await putFile(uid, a.id || undefined, { body: up.parts.join(''), name: a.name, appProperties: a.appProperties }) };
+    const u = partsIn(uid, a); if (u.text === undefined) return u;
+    return { upload_id: u.upload_id, file: putFile(uid, a.id || undefined, { body: u.text, name: a.name, appProperties: a.appProperties }) };
   }
   if (name === 'market_chart') { const r = await yahooChart(String(a.symbol || ''), a.range || '1mo', a.interval || '1d', `mcp:${uid}`); if (r.status !== 200) throw new HttpError(r.status, 'No market data for this symbol'); return JSON.parse(r.body); }
-  if (name === 'delete_sync_copy') { if (!FILE_ID.test(String(a.id || ''))) throw new HttpError(404, 'No such copy'); await fs.rm(fileOf(uid, a.id), { force: true }); return { ok: true }; }
+  if (name === 'delete_sync_copy') { if (!FILE_ID.test(String(a.id || ''))) throw noCopy(); run('DELETE FROM sync_files WHERE uid=? AND id=?', uid, a.id); return { ok: true }; }
   throw new HttpError(404, `Unknown tool ${name}`);
 }
 async function handleMcp(req, res) {
   const base = originOf(req);
   const challenge = () => { res.writeHead(401, { 'Content-Type': 'application/json', 'WWW-Authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource", scope="finplan"`, 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ error: 'invalid_token' })); };
   const mm = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(req.headers.authorization || '');
-  const t = mm && oauth.tokens[sha(mm[1])];
+  const t = mm && one('SELECT t.uid, t.kind, t.exp, u.email FROM oauth_tokens t JOIN users u ON u.id=t.uid WHERE t.token_hash=?', sha(mm[1]));
   if (!t || t.kind !== 'access' || t.exp < Date.now()) return challenge();
-  const email = Object.keys(users).find((e) => users[e].id === t.uid);
-  if (!email) return challenge();
+  const email = t.email;
   if (req.method === 'GET') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
   if (req.method === 'DELETE') { res.writeHead(200); return res.end(); }
   if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
-  let msg; try { msg = JSON.parse(await readBody(req, 512 * 1024)); } catch (e) { return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-  const one = async (r) => {
+  let msg; try { msg = JSON.parse(await readBody(req, 2 * 1024 * 1024)); } catch (e) { return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+  const rpc = async (r) => {
     if (!r || r.jsonrpc !== '2.0' || typeof r.method !== 'string') return { jsonrpc: '2.0', id: r?.id ?? null, error: { code: -32600, message: 'Invalid request' } };
     if (r.id === undefined || r.id === null) return null; // notification
     try {
-      if (r.method === 'initialize') return { jsonrpc: '2.0', id: r.id, result: { protocolVersion: r.params?.protocolVersion || '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'FinPlan Cloud', title: 'FinPlan Cloud', version: '1.0.0' }, instructions: 'FinPlan Cloud keeps end-to-end encrypted FinPlan sync copies. The FinPlan app uses these tools to sync; the data is ciphertext, so there is nothing to read or analyse here.' } };
+      if (r.method === 'initialize') return { jsonrpc: '2.0', id: r.id, result: { protocolVersion: r.params?.protocolVersion || '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'FinPlan Cloud', title: 'FinPlan Cloud', version: '1.0.0' }, instructions: 'FinPlan Cloud stores the user\'s FinPlan data (accounts, transactions, holdings, budgets, goals, snapshots, policies, devices). Read it with data_get (in parts), change it with data_put (same body as PUT /api/data), poll data_rev. Legacy encrypted sync copies are ciphertext.' } };
       if (r.method === 'ping') return { jsonrpc: '2.0', id: r.id, result: {} };
       if (r.method === 'tools/list') return { jsonrpc: '2.0', id: r.id, result: { tools: MCP_TOOLS } };
       if (r.method === 'resources/list') return { jsonrpc: '2.0', id: r.id, result: { resources: [] } };
@@ -386,7 +515,7 @@ async function handleMcp(req, res) {
       return { jsonrpc: '2.0', id: r.id, error: { code: -32601, message: 'Method not found' } };
     } catch (e) { console.error(e); return { jsonrpc: '2.0', id: r.id, error: { code: -32603, message: 'Internal error' } }; }
   };
-  const out = Array.isArray(msg) ? (await Promise.all(msg.map(one))).filter(Boolean) : await one(msg);
+  const out = Array.isArray(msg) ? (await Promise.all(msg.map(rpc))).filter(Boolean) : await rpc(msg);
   if (!out || (Array.isArray(out) && !out.length)) { res.writeHead(202); return res.end(); }
   const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
   if (msg?.method === 'initialize') headers['Mcp-Session-Id'] = crypto.randomBytes(16).toString('hex');
@@ -402,7 +531,7 @@ async function handle(req, res) {
   if (p.startsWith('/oauth/') || p.startsWith('/.well-known/')) { const r = await handleOAuth(req, res, p, m, ip); if (r !== null) return r; throw new HttpError(404, 'Not found'); }
   const mk = /^\/api\/market\/chart\/([^/]+)$/.exec(p);
   if (mk && m === 'GET') return marketChart(res, decodeURIComponent(mk[1]), url.searchParams, ip);
-  if (p === '/api/health') return send(res, 200, { ok: true, signup: Object.keys(users).length === 0 || SIGNUP === 'open' || ALLOWED.length > 0 });
+  if (p === '/api/health') return send(res, 200, { ok: true, signup: userCount() === 0 || SIGNUP === 'open' || ALLOWED.length > 0 });
 
   if (m === 'POST' && (p === '/api/signup' || p === '/api/login')) {
     if (p === '/api/signup' && limited(`auth:${ip}`)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
@@ -410,55 +539,60 @@ async function handle(req, res) {
     const email = String(b.email || '').trim().toLowerCase();
     if (!EMAIL.test(email) || !KEY.test(String(b.key || ''))) throw new HttpError(400, 'Enter a valid email and password');
     if (p === '/api/signup') {
-      if (users[email]) throw new HttpError(409, 'This email already has an account. Sign in instead.');
+      if (one('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'This email already has an account. Sign in instead.');
       if (!signupAllowed(email)) throw new HttpError(403, 'New accounts are closed on this server.');
-      const salt = crypto.randomBytes(16).toString('hex');
-      users[email] = { id: crypto.randomBytes(12).toString('hex'), salt, hash: await scrypt(b.key, salt), created: new Date().toISOString(), fails: 0, lockUntil: 0 };
-      await saveUsers();
-      console.log(`signup ${users[email].id}`);
-      return send(res, 200, { token: newSession(users[email].id), email });
+      const salt = crypto.randomBytes(16).toString('hex'), id = crypto.randomBytes(12).toString('hex'), hash = await scrypt(b.key, salt);
+      if (!signupAllowed(email)) throw new HttpError(403, 'New accounts are closed on this server.'); // re-check after the slow hash
+      try { run('INSERT INTO users (id, email, salt, hash, created) VALUES (?,?,?,?,?)', id, email, salt, hash, new Date().toISOString()); }
+      catch { throw new HttpError(409, 'This email already has an account. Sign in instead.'); }
+      console.log(`signup ${id}`);
+      return send(res, 200, { token: newSession(id), email });
     }
     const who = await verifyLogin(email, b.key, ip);
     return send(res, 200, { token: newSession(who.uid), email });
   }
 
   const me = auth(req);
-  if (m === 'POST' && p === '/api/logout') { delete sessions[me.sid]; saveSessions(); return send(res, 200, { ok: true }); }
-  if (m === 'GET' && p === '/api/me') { const fs_ = await listFiles(me.uid); return send(res, 200, { email: me.email, files: fs_.length, bytes: fs_.reduce((s, f) => s + (f.size || 0), 0) }); }
+  if (m === 'POST' && p === '/api/logout') { run('DELETE FROM sessions WHERE token_hash=?', me.sid); return send(res, 200, { ok: true }); }
+  if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, ...usage(me.uid) });
   if (m === 'POST' && p === '/api/password') {
     if (limited(`auth:${ip}`)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
-    const b = await json(req); const u = users[me.email];
+    const b = await json(req); const u = one('SELECT salt, hash FROM users WHERE id=?', me.uid);
     if (!KEY.test(String(b.key || '')) || !KEY.test(String(b.newKey || ''))) throw new HttpError(400, 'Bad request');
     if (!same(await scrypt(b.key, u.salt), u.hash)) throw new HttpError(401, 'Current password is wrong');
-    u.salt = crypto.randomBytes(16).toString('hex'); u.hash = await scrypt(b.newKey, u.salt); await saveUsers();
-    for (const [k, s] of Object.entries(sessions)) if (s.uid === me.uid) delete sessions[k];
-    for (const [k, t] of Object.entries(oauth.tokens)) if (t.uid === me.uid) delete oauth.tokens[k]; saveOauth();
+    const salt = crypto.randomBytes(16).toString('hex'), hash = await scrypt(b.newKey, salt);
+    run('UPDATE users SET salt=?, hash=? WHERE id=?', salt, hash, me.uid);
+    run('DELETE FROM sessions WHERE uid=?', me.uid); run('DELETE FROM oauth_tokens WHERE uid=?', me.uid);
     return send(res, 200, { token: newSession(me.uid) });
   }
 
-  if (p === '/api/files' && m === 'GET') return send(res, 200, await listFiles(me.uid));
+  if (p === '/api/data' || p === '/api/data/rev' || p === '/api/data/export') {
+    if (m === 'GET' && p === '/api/data/rev') return send(res, 200, { rev: revOf(me.uid) });
+    if (m === 'GET' && p === '/api/data/export') {
+      const d = readData(me.uid).data; if (!d) throw new HttpError(404, 'No data yet');
+      return send(res, 200, d, 'application/json', { 'Content-Disposition': `attachment; filename=finplan-${new Date().toISOString().slice(0, 10)}.json` });
+    }
+    if (m === 'GET' && p === '/api/data') return send(res, 200, readData(me.uid));
+    if (m === 'PUT' && p === '/api/data') return send(res, 200, applyData(me.uid, await json(req, MAX_BODY)));
+    if (m === 'DELETE' && p === '/api/data') return send(res, 200, applyData(me.uid, {}, true));
+  }
+
   const fm = /^\/api\/files(?:\/([^/]+))?$/.exec(p);
   if (fm) {
     const id = fm[1];
     if (id && !FILE_ID.test(id)) throw new HttpError(404, 'Not found');
-    if (m === 'GET' && id) { const f = await readJson(fileOf(me.uid, id), null); if (!f) throw new HttpError(404, 'Not found'); return send(res, 200, f.body, 'text/plain'); }
-    if (m === 'DELETE' && id) { await fs.rm(fileOf(me.uid, id), { force: true }); return send(res, 200, { ok: true }); }
-    if ((m === 'POST' && !id) || (m === 'PUT' && id)) {
-      const b = await json(req, MAX_BODY + 64 * 1024);
-      return send(res, 200, await putFile(me.uid, id, b));
-    }
+    if (m === 'GET' && !id) return send(res, 200, listFiles(me.uid));
+    if (m === 'GET' && id) { const f = one('SELECT body FROM sync_files WHERE uid=? AND id=?', me.uid, id); if (!f) throw new HttpError(404, 'Not found'); return send(res, 200, f.body, 'text/plain'); }
+    if (m === 'DELETE' && id) { run('DELETE FROM sync_files WHERE uid=? AND id=?', me.uid, id); return send(res, 200, { ok: true }); }
+    if ((m === 'POST' && !id) || (m === 'PUT' && id)) return send(res, 200, putFile(me.uid, id, await json(req, MAX_BODY + 64 * 1024)));
   }
   throw new HttpError(404, 'Not found');
 }
 
-await fs.mkdir(FILES, { recursive: true, mode: 0o700 });
-users = await readJson(USERS, {});
-sessions = await readJson(SESSIONS, {});
-oauth = { clients: {}, tokens: {}, ...(await readJson(OAUTH, {})) };
 http.createServer((req, res) => {
   handle(req, res).catch((e) => {
     const status = e instanceof HttpError ? e.status : 500;
     if (status === 500) console.error(e);
     if (!res.headersSent) send(res, status, { error: status === 500 ? 'Server error' : e.message });
   });
-}).listen(PORT, () => { yahooChart('^GDAXI', '5d', '1d', 'selfcheck').then((r) => { let px = ''; try { px = JSON.parse(r.body).chart.result[0].meta.regularMarketPrice; } catch { /* */ } console.log(`market data self-check: Yahoo ${r.status} · DAX ${px || 'n/a'}`); }).catch((e) => console.log(`market data self-check failed: ${e.message}`)); console.log(`FinPlan Cloud on :${PORT} · ${Object.keys(users).length} account(s) · sign-up: ${ALLOWED.length ? 'allow-list' : SIGNUP}`); });
+}).listen(PORT, () => { yahooChart('^GDAXI', '5d', '1d', 'selfcheck').then((r) => { let px = ''; try { px = JSON.parse(r.body).chart.result[0].meta.regularMarketPrice; } catch { /* */ } console.log(`market data self-check: Yahoo ${r.status} · DAX ${px || 'n/a'}`); }).catch((e) => console.log(`market data self-check failed: ${e.message}`)); console.log(`FinPlan Cloud on :${PORT} · ${userCount()} account(s) · sign-up: ${ALLOWED.length ? 'allow-list' : SIGNUP}`); });

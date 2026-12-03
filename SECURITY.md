@@ -42,7 +42,13 @@ Run `npm run audit`. SheetJS (`xlsx`) is installed from the official SheetJS CDN
 ## Dependency note: SheetJS (Excel import)
 `package.json` installs the patched SheetJS **0.20.3** from the official CDN (`cdn.sheetjs.com`); the npm-registry `xlsx` package stops at 0.18.5, which has known advisories (prototype pollution GHSA-4r6h-8v6p-xvw6, ReDoS GHSA-5pgg-2g8v-p4x9). Build on your own machine with `npm install` so you get 0.20.3; check with `npm ls xlsx`. It only parses files you choose to import (max 15 MB).
 
-## FinPlan Cloud sync (website: email + password)
+## Server database (SQLite)
+- Website and FinPlan inside Claude store data in `finplan.db` on the VPS (Docker volume, file mode 600), readable by the server (owner's choice, like the ERP): protected by sign-in (scrypt-hashed login keys, bearer sessions, rate limits), HTTPS, and server access. The server admin can read it.
+- Nothing is stored on devices in server mode except the session token, device id and UI preferences. API keys (Bitget, Bittime, Alpaca, Anthropic) stay on each device, encrypted with a per-device key.
+- Daily `VACUUM INTO` backups in `/data/backups` (14 kept). Audit table records counts of changes, never values.
+- Legacy JSON storage (users.json, sessions.json, oauth.json, files/) is migrated once and kept renamed `*.migrated`.
+
+## FinPlan Cloud sign-in (website: email + password)
 - The website's own small server (`server/server.mjs`, Node built-ins only, behind Caddy at `/api`). No Google account or OAuth app needed.
 - **Password**: the browser derives a login key (PBKDF2-SHA256 310,000, salt `finplan-cloud-login:<email>`) and sends only that over HTTPS; the server stores scrypt(N=2^15, r=8, p=1) of it with a random salt. The readable password never leaves the device.
 - **Sessions**: random 256-bit bearer token (only its SHA-256 is stored on the server), 30 days sliding, kept in the browser's localStorage; *Sign out* ends it. Changing the password signs out every other session.

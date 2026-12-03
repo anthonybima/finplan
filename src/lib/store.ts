@@ -53,11 +53,15 @@ export function migrate(d: AppData): AppData {
   return d;
 }
 
-/** App state, persisted by the caller (encrypted per-user vault). */
+/** App state, persisted by the caller. A new `initial` (data that arrived from elsewhere) replaces the state without being persisted back. */
 export function useAppData(initial: AppData | null, persist: (d: AppData | null) => void) {
   const [data, setData] = useState<AppData | null>(() => (initial ? migrate(initial) : null));
-  const first = useRef(true);
-  useEffect(() => { if (first.current) { first.current = false; return; } persist(data); }, [data]);
+  const skip = useRef(true); const seen = useRef(initial); const cur = useRef(data); cur.current = data;
+  useEffect(() => {
+    if (initial !== seen.current) { seen.current = initial; if (initial !== cur.current) { skip.current = true; setData(initial ? migrate(initial) : null); } return; }
+    if (skip.current) { skip.current = false; return; }
+    persist(data);
+  }, [data, initial]);
   const update = useCallback((fn: (d: AppData) => AppData) => setData((d) => (d ? fn(d) : d)), []);
   return { data, setData, update };
 }

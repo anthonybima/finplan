@@ -81,9 +81,7 @@ export function makeStore(db: any, me: string): CloudStore {
 /* ---- availability (inside Claude only; resolves once) ---- */
 let store: CloudStore | null = null;
 let ready: Promise<CloudStore | null> | null = null;
-const listeners = new Set<() => void>();
 export const claudeStore = () => store;
-export function onClaudeStore(cb: () => void) { listeners.add(cb); return () => listeners.delete(cb); }
 export function initClaudeStore(): Promise<CloudStore | null> {
   if (ready) return ready;
   ready = (async () => {
@@ -93,7 +91,6 @@ export function initClaudeStore(): Promise<CloudStore | null> {
       if (!db || !user?.id) return null;
       const me = await user.id(); if (!me) return null;
       store = makeStore(db, String(me));
-      listeners.forEach((f) => f());
       return store;
     } catch { return null; }
   })();

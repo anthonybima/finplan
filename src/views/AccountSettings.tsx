@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, LogOut, Trash2, Copy, Monitor, ShieldCheck } from 'lucide-react';
-import { autoLockMinutes, changePassword, deleteUser, getDevice, listUsers, loginHistory, newRecoveryCode, renameDevice, setAutoLock, updateProfile, type DeviceInfo, type Session } from '../lib/auth';
-import { setSecret } from '../lib/secure';
+import { autoLockMinutes, changePassword, deleteUser, getDevice, listUsers, loginHistory, newRecoveryCode, passwordProblems, renameDevice, setAutoLock, updateProfile, type DeviceInfo, type Session } from '../lib/auth';
+import { SECRET_KEYS, setSecret } from '../lib/secure';
 import { Card, Field, Modal, toast } from '../components/ui';
 import { Avatar } from './Login';
+import * as Srv from '../lib/serverCloud';
 
 export default function AccountSettings({ session, onSignOut, onDeleted }: { session: Session; onSignOut: () => void; onDeleted: () => void }) {
   const [device, setDevice] = useState<DeviceInfo | null>(null);
@@ -14,6 +15,7 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
   const [devName, setDevName] = useState('');
   const [showAll, setShowAll] = useState(false);
   useEffect(() => { getDevice().then((d) => { setDevice(d); setDevName(d.name); }); }, []);
+  const server = Srv.serverMode(); // FinPlan Cloud sign-in: no local vault, recovery code or sign-in history
   const history = loginHistory();
   const users = listUsers();
 
@@ -22,19 +24,19 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
       <div className="grid g2">
         <Card title="Account" action={<button className="btn sm" onClick={onSignOut}><LogOut size={14} /> Sign out</button>}>
           <div className="row" style={{ marginBottom: 12 }}><Avatar u={session.user} size={48} />
-            <div><div style={{ fontWeight: 700 }}>{session.user.name}</div><div className="small muted">Member since {new Date(session.user.createdAt).toLocaleDateString()} · {users.length} user{users.length > 1 ? 's' : ''} on this device</div></div></div>
+            <div><div style={{ fontWeight: 700 }}>{session.user.name}</div><div className="small muted">{server ? `${session.user.email} · FinPlan Cloud` : `Member since ${new Date(session.user.createdAt).toLocaleDateString()} · ${users.length} user${users.length > 1 ? 's' : ''} on this device`}</div></div></div>
           <div className="form">
-            <Field label="Display name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { updateProfile(session.user.id, { name }); }} /></Field>
-            <Field label="Email (label only)"><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => updateProfile(session.user.id, { email })} /></Field>
+            {!server && <><Field label="Display name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { updateProfile(session.user.id, { name }); }} /></Field>
+            <Field label="Email (label only)"><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => updateProfile(session.user.id, { email })} /></Field></>}
             <Field label="Auto-lock when idle" full><select className="input" value={lockMin} onChange={(e) => { const m = Number(e.target.value); setLockMin(m); setAutoLock(m); toast('Auto-lock updated. It takes effect next sign-in'); }}>
               {[[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour'], [0, 'Never (not recommended)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           </div>
           <div className="row mt">
             <button className="btn sm" onClick={() => setModal('password')}><KeyRound size={14} /> Change password</button>
-            <button className="btn sm" onClick={() => setModal('recovery')}><ShieldCheck size={14} /> New recovery code</button>
-            <button className="btn sm danger" onClick={() => setModal('delete')}><Trash2 size={14} /> Delete account</button>
+            {!server && <><button className="btn sm" onClick={() => setModal('recovery')}><ShieldCheck size={14} /> New recovery code</button>
+            <button className="btn sm danger" onClick={() => setModal('delete')}><Trash2 size={14} /> Delete account</button></>}
           </div>
-          <p className="small muted mt">Your data is encrypted with AES-256-GCM using a key protected by your password (PBKDF2-SHA256, 600,000 rounds; the key itself can't be read out of memory). It never leaves this device unless you export a backup.</p>
+          <p className="small muted mt">{server ? 'You sign in with your FinPlan Cloud email and password. Your data is on your FinPlan server and sent over HTTPS; this browser keeps only the sign-in session and your preferences.' : "Your data is encrypted with AES-256-GCM using a key protected by your password (PBKDF2-SHA256, 600,000 rounds; the key itself can't be read out of memory). It never leaves this device unless you export a backup."}</p>
         </Card>
 
         <Card title={<span><Monitor size={16} style={{ verticalAlign: -3 }} /> This device</span>}>
@@ -53,7 +55,7 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
         </Card>
       </div>
 
-      <Card className="mt" title="Sign-in history" action={<span className="small muted">{history.filter((h) => !h.ok).length} failed attempts recorded</span>}>
+      {!server && <Card className="mt" title="Sign-in history" action={<span className="small muted">{history.filter((h) => !h.ok).length} failed attempts recorded</span>}>
         <div className="scroll-x"><table>
           <thead><tr><th>When</th><th>User</th><th>Browser ID</th><th className="hide-m">Device</th><th>Method</th><th>Result</th></tr></thead>
           <tbody>{history.slice(0, showAll ? 200 : 10).map((h, i) => (
@@ -62,7 +64,7 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
           ))}</tbody>
         </table></div>
         {history.length > 10 && <button className="btn sm mt-s" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show less' : `Show all ${history.length}`}</button>}
-      </Card>
+      </Card>}
 
       {modal === 'password' && <PasswordModal session={session} onClose={() => setModal(null)} />}
       {modal === 'recovery' && <RecoveryModal session={session} onClose={() => setModal(null)} />}
@@ -81,10 +83,10 @@ function PasswordModal({ session, onClose }: { session: Session; onClose: () => 
         <Field label="Confirm new password"><input className="input" type="password" value={c} onChange={(e) => setC(e.target.value)} /></Field>
       </div>
       {err && <div className="small neg mt-s">{err}</div>}
-      <div className="row between mt"><span className="small muted">Your recovery code stays valid.</span>
+      <div className="row between mt"><span className="small muted">{Srv.serverMode() ? 'Other devices stay signed in.' : 'Your recovery code stays valid.'}</span>
         <button className="btn primary" disabled={busy || !a || !b} onClick={async () => {
           if (b !== c) return setErr('Passwords do not match');
-          setBusy(true); try { await changePassword(session, a, b); toast('Password changed'); onClose(); } catch (e: any) { setErr(e.message); } setBusy(false);
+          setBusy(true); try { if (Srv.serverMode()) { const p = passwordProblems(b); if (p) throw new Error(p); await Srv.changePassword(a, b); } else await changePassword(session, a, b); toast('Password changed'); onClose(); } catch (e: any) { setErr(e.message); } setBusy(false);
         }}>{busy ? 'Saving…' : 'Change password'}</button></div>
     </Modal>
   );
@@ -116,7 +118,7 @@ function DeleteModal({ session, onClose, onDeleted }: { session: Session; onClos
       {err && <div className="small neg mt-s">{err}</div>}
       <div className="row between mt"><button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn danger" disabled={!pw} onClick={async () => {
-          try { await deleteUser(session, pw); for (const k of ['bitget', 'bittime', 'alpaca', 'pluang-mcp']) await setSecret(k, null); onDeleted(); } catch (e: any) { setErr(e.message); }
+          try { await deleteUser(session, pw); for (const k of SECRET_KEYS) await setSecret(k, null); onDeleted(); } catch (e: any) { setErr(e.message); }
         }}><Trash2 size={16} /> Delete permanently</button></div>
     </Modal>
   );

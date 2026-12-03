@@ -4,8 +4,9 @@ import { emptyData } from '../lib/store';
 import { RestoreBackupButton } from '../components/Backup';
 import { demoData } from '../lib/demo';
 import { Logo } from '../components/ui';
+import { serverMode } from '../lib/serverCloud';
 
-export default function Welcome({ onStart, extra }: { onStart: (d: AppData) => void; extra?: React.ReactNode }) {
+export default function Welcome({ onStart }: { onStart: (d: AppData) => void }) {
   const feats = [
     { i: Target, t: 'Plan', d: 'Budgets, 50/30/20, goals with success odds' },
     { i: LineChart, t: 'Analyst', d: 'Trends, forecasts, unusual spending' },
@@ -18,7 +19,7 @@ export default function Welcome({ onStart, extra }: { onStart: (d: AppData) => v
     <div className="welcome" style={{ padding: 16 }}>
       <Logo size={64} />
       <h1 style={{ fontSize: 30, marginTop: 14 }}>FinPlan</h1>
-      <p className="muted">Your personal financial planner, analyst and risk manager. Data stays on this device.</p>
+      <p className="muted">Your personal financial planner, analyst and risk manager. {serverMode() ? 'Your data is kept on your FinPlan server.' : 'Data stays on this device.'}</p>
       <div className="feat">
         {feats.map((f) => (
           <div key={f.t} className="card" style={{ padding: 14 }}>
@@ -32,7 +33,6 @@ export default function Welcome({ onStart, extra }: { onStart: (d: AppData) => v
         <button className="btn primary" onClick={() => onStart(emptyData())}>Start fresh</button>
         <button className="btn" onClick={() => onStart(demoData())}><Sparkles size={16} /> Explore with demo data</button>
         <RestoreBackupButton onRestore={onStart} />
-        {extra}
       </div>
     </div>
   );

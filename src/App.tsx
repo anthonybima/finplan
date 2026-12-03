@@ -16,7 +16,7 @@ import { MonthlyBanner, MonthlyUpdateModal } from './components/MonthlyUpdate';
 import SmartScan from './components/SmartScan';
 import ImportData from './components/ImportData';
 import AskClaude from './views/AskClaude';
-import { SyncProvider, SyncChip, WelcomeSyncButton } from './components/Sync';
+import { SaveChip } from './components/YourData';
 import { DevicePending, PendingDevicesBanner } from './components/Devices';
 import { UpdateBanner } from './components/UpdateBanner';
 import { myDevice, registerDevice, type ThisDevice } from './lib/devices';
@@ -158,7 +158,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     }).finally(() => { notifying.current = false; });
   }, [monthlyDue, rem?.month, now, data?.settings.monthlyUpdate]);
 
-  if (!data) return <SyncProvider uid={session.user.id} name={session.user.name} data={data} setData={setData}><Welcome extra={<WelcomeSyncButton />} onStart={(d) => setData({ ...d, settings: { ...d.settings, name: d.settings.name || session.user.name } })} /><ToastHost /></SyncProvider>;
+  if (!data) return <><Welcome onStart={(d) => setData({ ...d, settings: { ...d.settings, name: d.settings.name || session.user.name } })} /><ToastHost /></>;
 
   const go = (p: Page) => { setPage(p); setSheet(false); };
   const props: ViewProps = { data, update, go, openImport: (w = 'auto') => setImportOpen(w), askClaude: (q) => { setAskPreset(q); go('ask'); }, enterBalances: (ids) => setNeedBal(ids) };
@@ -168,11 +168,10 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     news: <News {...props} />, weekly: <Weekly {...props} />, settings: <SettingsView {...props} onReset={() => setData(null)} session={session} onSignOut={onSignOut} thisDevice={thisDev} />,
   };
 
-  if (meRec?.status === 'pending') return <SyncProvider uid={session.user.id} name={session.user.name} data={data} setData={setData}><DevicePending rec={meRec} onSignOut={onSignOut} /><ToastHost /></SyncProvider>;
+  if (meRec?.status === 'pending') return <><DevicePending rec={meRec} onSignOut={onSignOut} /><ToastHost /></>;
   if (meRec?.status === 'removed') return null;
 
   return (
-    <SyncProvider uid={session.user.id} name={session.user.name} data={data} setData={setData}>
     <div className="app">
       <aside className="sidebar">
         <div className="logo"><Logo />FinPlan</div>
@@ -190,11 +189,11 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
           <button className="btn ghost sm" title="Lock" onClick={onLock}><Lock size={16} /></button>
           <button className="btn ghost sm" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button>
         </div>
-        <div style={{ padding: '6px 10px 0' }}><SyncChip /></div>
+        <div style={{ padding: '6px 10px 0' }}><SaveChip /></div>
       </aside>
 
       <main>
-        <div className="sync-mobile"><SyncChip /></div>
+        <div className="sync-mobile"><SaveChip /></div>
         <UpdateBanner />
         <PendingDevicesBanner data={data} update={update} me={thisDev} />
         {rem && (page === 'home' || page === 'wealth') && <MonthlyBanner state={rem} data={data} update={update} onOpen={() => setMonthlyOpen(true)} />}
@@ -227,6 +226,5 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
       {importOpen && <ImportData data={data} update={update} go={go} what={importOpen} onClose={() => setImportOpen(null)} onNeedBalances={(ids) => { go('wealth'); setNeedBal(ids); }} />}
       <ToastHost />
     </div>
-    </SyncProvider>
   );
 }

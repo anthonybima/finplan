@@ -1,6 +1,6 @@
 import type { AppData } from './types';
 import { platform } from './net';
-import { b64, dec, deriveKey, enc, importDataKey, KDF_ITER, open, rand, seal, wipe, type Box } from './cryptoBox';
+import { b64, dec, deriveKey, enc, importDataKey, KDF_ITER, open, rand, seal, unb64, wipe, type Box } from './cryptoBox';
 export { KDF_ITER };
 
 /**
@@ -12,6 +12,7 @@ export { KDF_ITER };
  */
 const AUTH_KEY = 'finplan.auth.v1';
 const DEVICE_KEY = 'finplan.device.v1';
+const DEVICE_SECRET = 'finplan.device.key';
 const LEGACY_DATA_KEY = 'finplan.data.v1';
 const VAULT = (uid: string) => `finplan.vault.${uid}`;
 export interface UserRec {
@@ -225,6 +226,14 @@ export function removeLocalUser(userId: string) {
   s.history = s.history.filter((h) => h.userId !== userId);
   writeStore(s); lsDel(VAULT(userId));
   try { for (const k of Object.keys(localStorage)) if (k.includes(userId)) localStorage.removeItem(k); } catch { /* */ }
+}
+
+/** Server mode (website, Claude): a stand-in user for the FinPlan Cloud email. Its key is random, kept on this device, and only protects this device's API keys. */
+export async function cloudSession(email: string): Promise<Session> {
+  let k = lsGet(DEVICE_SECRET); if (!k) { k = b64(rand(32)); lsSet(DEVICE_SECRET, k); }
+  const none = { iv: '', ct: '' };
+  const user: UserRec = { id: email.trim().toLowerCase(), name: email.split('@')[0], email, color: COLORS[0], salt: '', rcSalt: '', iter: 0, wrapPw: none, wrapRc: none, createdAt: new Date().toISOString(), failed: 0 };
+  return { user, key: await importDataKey(unb64(k)) };
 }
 
 /* ---------- vault ---------- */
