@@ -435,3 +435,21 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .pf-table tr.clickable { cursor: pointer; }
 .pf-table tr.clickable:hover td { background: var(--bg); }
 .pf-table .linklike { display: inline-flex; align-items: center; gap: 6px; }
+.pf-label { flex: none; }
+/* Income split */
+.is-row { display: grid; grid-template-columns: minmax(90px, 1fr) 96px minmax(140px, 1.4fr); gap: 8px; align-items: center; margin: 6px 0; }
+.is-row .is-dest { grid-column: 3; }
+.is-pct { width: 72px; }
+.is-sep { border-top: 1px solid var(--line); margin: 14px 0; }
+.is-check { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0; }
+.is-draft { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+@media (max-width: 640px) { .is-row { grid-template-columns: 1fr 88px; } .is-row > :nth-child(3), .is-row .is-dest { grid-column: 1 / -1; } }
+@container app (max-width: 640px) { .is-row { grid-template-columns: 1fr 88px; } .is-row > :nth-child(3), .is-row .is-dest { grid-column: 1 / -1; } }
+/* Projection */
+.pj-inputs { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.pj-bar { position: relative; height: 10px; min-width: 140px; background: var(--bg); border-radius: 5px; }
+.pj-bar span { position: absolute; top: 0; bottom: 0; background: var(--brand); opacity: .35; border-radius: 5px; }
+.pj-bar i { position: absolute; top: -2px; bottom: -2px; width: 3px; background: var(--brand); border-radius: 2px; }
+.is-row .row { flex-wrap: nowrap; }
+@media (max-width: 640px) { .is-pct { width: 56px; } }
+@container app (max-width: 640px) { .is-pct { width: 56px; } }

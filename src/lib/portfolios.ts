@@ -51,7 +51,7 @@ export function deletePortfolio(d: AppData, id: string): AppData {
 }
 
 const KEY = 'finplan.wealthPortfolio';
-/** The portfolio chosen in Wealth ('all' when none, or when it no longer exists). */
+/** The portfolio chosen on the Portfolio page ('all' when none, or when it no longer exists). */
 export function selectedPortfolio(s: Settings): string {
   try { const v = localStorage.getItem(KEY) || 'all'; return v === 'all' || portfolioList(s).some((p) => p.id === v) ? v : 'all'; } catch { return 'all'; }
 }

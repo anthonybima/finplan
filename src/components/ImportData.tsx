@@ -120,7 +120,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
     const rows = acct.filter((a) => a.include);
     if (!rows.length) { toast('Tick at least one account'); return; }
     let msg = ''; let need: string[] = [];
-    // new accounts go to the portfolio chosen in Wealth (if one is)
+    // new accounts go to the portfolio chosen in Portfolio (if one is)
     update((d) => { const pf = selectedPortfolio(d.settings); const r = applyAccounts(d, rows, pf !== 'all' && pf !== MAIN ? pf : undefined); need = r.needBalance; msg = `${r.updated} updated, ${r.added} added${pf !== 'all' && r.added ? ` to ${portfolioList(d.settings).find((p) => p.id === pf)?.name}` : ''}${r.insured ? `, ${r.insured} to Insurance` : ''}`; return r.data; });
     setTimeout(() => {
       toast(`Accounts saved: ${msg}${need.length ? ` · ${need.length} need a balance` : ''}`);

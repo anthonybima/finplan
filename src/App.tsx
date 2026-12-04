@@ -1,3 +1,4 @@
+import { serverMode } from './lib/serverCloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
@@ -22,6 +23,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { myDevice, registerDevice, type ThisDevice } from './lib/devices';
 import { getDevice, removeLocalUser } from './lib/auth';
 import { revalueFx } from './lib/fx';
+import { syncDrafts } from './lib/incomeSplit';
 import { liveStale, refreshLive } from './lib/live';
 import { monthlyOf, reminderLabel, reminderState, showReminderNotification } from './lib/reminders';
 import Welcome from './views/Welcome';
@@ -49,7 +51,7 @@ const NAV: { id: Page; label: string; short?: string; icon: typeof LayoutDashboa
   { id: 'recap', label: 'Market recap', short: 'Recap', icon: Activity },
   { id: 'txns', label: 'Transactions', icon: ArrowLeftRight },
   { id: 'plan', label: 'Plan & Goals', icon: Target },
-  { id: 'wealth', label: 'Wealth', icon: Wallet },
+  { id: 'wealth', label: 'Portfolio', icon: Wallet },
   { id: 'connections', label: 'Connections', icon: Plug },
   { id: 'analyst', label: 'Analyst', icon: LineChart },
   { id: 'risk', label: 'Risk', icon: ShieldAlert },
@@ -78,6 +80,8 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   useEffect(() => { if (data && thisDev && registerDevice(data, thisDev)) update((d) => registerDevice(d, thisDev) ?? d); }, [!!data, thisDev, data?.devices]);
   // foreign-currency accounts: keep their rupiah value in step with the rates (USD/IDR, SGD/IDR…)
   useEffect(() => { if (data && revalueFx(data) !== data) update((d) => revalueFx(d)); }, [data?.settings.usdIdr, data?.settings.fxRates, data?.accounts]);
+  // income split: every new income transaction gets a draft (and a deleted one loses it)
+  useEffect(() => { if (data && syncDrafts(data) !== data) update(syncDrafts); }, [data?.txns, data?.settings.incomeSplit, data?.settings.incomeSplitSince]);
   // live prices + exchange rates: on open, every 15 min while visible, and when coming back to the app
   const dataRef = useRef(data); dataRef.current = data;
   useEffect(() => {
@@ -185,7 +189,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         </div>
         <div className="user-chip">
           <Avatar u={session.user} size={30} />
-          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.user.name}</div><div className="uc-sub">🔒 Encrypted</div></div>
+          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.user.name}</div><div className="uc-sub">{serverMode() ? "☁ FinPlan server" : "🔒 Encrypted"}</div></div>
           <button className="btn ghost sm" title="Lock" onClick={onLock}><Lock size={16} /></button>
           <button className="btn ghost sm" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button>
         </div>

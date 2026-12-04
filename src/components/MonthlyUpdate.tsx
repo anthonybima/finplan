@@ -71,7 +71,7 @@ export function MonthlyUpdateModal({ data, update, onClose, go, onScan, onImport
 
   return (
     <Modal title={focus ? 'Enter balances for imported accounts' : 'Monthly account update'} onClose={onClose} wide>
-      <p className="small muted" style={{ marginTop: 0 }}>{focus ? `Your file had no balances. Enter today's balance for each account (grouped by bank / app). Accounts you leave empty stay marked “balance not entered”; you can fill them later here or in Wealth.` : `Enter today's balance for each account (from your banking and e-wallet apps). Unchanged balances are confirmed as checked today.`}</p>
+      <p className="small muted" style={{ marginTop: 0 }}>{focus ? `Your file had no balances. Enter today's balance for each account (grouped by bank / app). Accounts you leave empty stay marked “balance not entered”; you can fill them later here or in Portfolio.` : `Enter today's balance for each account (from your banking and e-wallet apps). Unchanged balances are confirmed as checked today.`}</p>
       {!accts.length && <div className="empty">No manual accounts yet. <button className="btn sm" onClick={() => { onClose(); go('wealth'); }}><Plus size={14} /> Add accounts</button></div>}
       {groups.map((g) => (
         <div key={g.k} className="mu-group">

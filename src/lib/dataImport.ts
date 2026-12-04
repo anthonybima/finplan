@@ -447,7 +447,7 @@ export function workbook(d?: AppData): Uint8Array {
     ['Portfolio sheet', 'Fill Qty (shares/coins) OR Lot (Indonesian stocks, 1 lot = 100 shares). Prices per share/coin.'],
     ['', 'Broker = stockbit, pluang, bitget, bittime, alpaca, tradingview or manual.'],
     ['', 'Numbers can be 15000000, 15.000.000 or 15,000,000.'],
-    ['Since', 'Year the account was opened or the position first bought (e.g. 2019). Optional; shown in Wealth → Table and Wealth by year.'],
+    ['Since', 'Year the account was opened or the position first bought (e.g. 2019). Optional; shown in Portfolio → Table and Portfolio by year.'],
   ]);
   XLSX.utils.book_append_sheet(wb, a, 'Accounts'); XLSX.utils.book_append_sheet(wb, p, 'Portfolio'); XLSX.utils.book_append_sheet(wb, help, 'How to');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as Uint8Array;

@@ -5,8 +5,9 @@ import { groupOf } from './institutions';
  */
 import type { AppData } from './types';
 import { balances, monthly, byCategory, monthRange, budgetStatus, anomalies } from './analytics';
-import { healthMetrics, portfolioStats, goalMonteCarlo, riskProfile, stressTests } from './risk';
+import { healthMetrics, portfolioStats, riskProfile, stressTests } from './risk';
 import { generateAdvice } from './advice';
+import { goalOdds } from './projection';
 import { valueIDR, costIDR } from './holdings';
 import { today } from './format';
 import { reminderState } from './reminders';
@@ -27,7 +28,7 @@ export function buildContext(d: AppData, o: ContextOptions = { includeNames: tru
   const holdings = d.holdings.filter((x) => !x.excluded).map((x) => ({ x, v: valueIDR(x, rate), c: costIDR(x, rate) })).sort((a, z) => z.v - a.v);
   const months = monthly(d.txns, 6);
   const goals = d.goals.slice(0, 10).map((g, i) => {
-    const mc = goalMonteCarlo(g, 600);
+    const mc = goalOdds(d, g, 600);
     return { name: name(g.name, i, 'Goal'), target: r0(g.target), saved: r0(g.current), targetDate: g.targetDate, monthlyContribution: r0(g.monthlyContribution), investedIn: g.assetClass, successProbabilityPct: pct(mc.probability), monthlyNeededAtExpectedReturn: r0(mc.required) };
   });
   const rp = d.settings.risk ? riskProfile(d.settings.risk) : null;
@@ -64,7 +65,7 @@ export const SYSTEM = `You are the analyst built into FinPlan, a personal financ
 You get a JSON snapshot of the user's own finances (amounts in IDR unless a field says USD). Use it to answer.
 - Lead with the answer, then the 2-4 numbers that support it (format rupiah like Rp 15.250.000 or Rp 15,3 jt).
 - Be specific and practical: name accounts, categories, positions and amounts from the data. Do the arithmetic.
-- If the data can't answer something, say what is missing and how to add it in FinPlan (Wealth, Transactions, Import data, Connections, Plan & Goals, Risk quiz).
+- If the data can't answer something, say what is missing and how to add it in FinPlan (Portfolio, Transactions, Import data, Connections, Plan & Goals, Risk quiz).
 - Risk figures are FinPlan's model estimates from long-run assumptions; say so when you use them.
 - You give educational analysis, not licensed financial advice; don't tell the user to buy or sell a specific security as a certainty. Mention this briefly only when you discuss investment choices.
 - Reply in the user's language (Indonesian or English). Use short paragraphs, bullet lists and small tables when they help. No preamble.`;

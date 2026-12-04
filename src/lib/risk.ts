@@ -76,22 +76,32 @@ export function stressTests(d: AppData) {
 /** Gaussian random via Box–Muller */
 function randn() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 
-/** Monte Carlo: probability a goal is reached by its date with monthly contributions. */
-export function goalMonteCarlo(g: Goal, sims = 2000) {
-  const months = Math.max(1, Math.round(monthsBetween(today(), g.targetDate)));
-  const { ret, vol } = ASSUMPTIONS[g.assetClass];
-  const mu = Math.log(1 + ret) / 12 - (vol * vol) / 24, s = vol / Math.sqrt(12);
-  const finals: number[] = [];
-  let hit = 0;
+/** Monte Carlo of a lump sum + monthly contributions at annual return / volatility: sorted outcomes at each checkpoint (months). */
+export function simulate(o: { start: number; monthly: number; ret: number; vol: number; checkpoints: number[]; sims?: number }) {
+  const { start, monthly, ret, vol, sims = 2000 } = o;
+  const end = Math.max(...o.checkpoints), mu = Math.log(1 + ret) / 12 - (vol * vol) / 24, s = vol / Math.sqrt(12);
+  const runs = o.checkpoints.map(() => [] as number[]);
   for (let i = 0; i < sims; i++) {
-    let v = g.current;
-    for (let m = 0; m < months; m++) v = v * Math.exp(mu + s * randn()) + g.monthlyContribution;
-    finals.push(v); if (v >= g.target) hit++;
+    let v = start;
+    for (let m = 1; m <= end; m++) { v = v * Math.exp(mu + s * randn()) + monthly; o.checkpoints.forEach((c, k) => { if (c === m) runs[k].push(v); }); }
   }
-  finals.sort((a, b) => a - b);
-  const q = (p: number) => finals[Math.floor(p * (finals.length - 1))];
+  return runs.map((r) => r.sort((a, b) => a - b));
+}
+/** Value at quantile p of a sorted list. */
+export const quantile = (sorted: number[], p: number) => sorted[Math.floor(p * (sorted.length - 1))];
+/** Expected (deterministic) value after `months` of monthly compounding at annual return `ret`. */
+export function expectedValue(start: number, monthly: number, ret: number, months: number) {
+  const r = (1 + ret) ** (1 / 12) - 1;
+  return start * (1 + r) ** months + monthly * (r > 0 ? ((1 + r) ** months - 1) / r : months);
+}
+
+/** Monte Carlo: probability a goal is reached by its date with monthly contributions. `p` overrides the goal's asset-class return / volatility. */
+export function goalMonteCarlo(g: Goal, sims = 2000, p: { ret: number; vol: number } = ASSUMPTIONS[g.assetClass]) {
+  const months = Math.max(1, Math.round(monthsBetween(today(), g.targetDate)));
+  const [finals] = simulate({ start: g.current, monthly: g.monthlyContribution, ret: p.ret, vol: p.vol, checkpoints: [months], sims });
+  const hit = finals.filter((v) => v >= g.target).length, q = (x: number) => quantile(finals, x);
   // Required monthly contribution at expected return to hit the target
-  const r = ret / 12;
+  const r = p.ret / 12;
   const fvCurrent = g.current * (1 + r) ** months;
   const factor = r > 0 ? ((1 + r) ** months - 1) / r : months;
   const required = Math.max(0, (g.target - fvCurrent) / factor);

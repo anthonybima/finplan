@@ -72,7 +72,7 @@ export default function Risk({ data, update, askClaude }: ViewProps) {
             <div className="kv"><span>Sharpe ratio (vs 4.5% deposit)</span><b>{num(p.sharpe, 2)}</b></div>
             <div className="kv"><span>Concentration (HHI)</span><b>{num(p.hhi, 2)} {p.hhi > 0.4 ? '· high' : p.hhi > 0.25 ? '· moderate' : '· diversified'}</b></div>
             <div className="small muted mt-s">VaR 95%: in 1 year out of 20 you could lose at least this much. Based on long-run asset-class assumptions.</div>
-          </>) : <div className="empty">Add accounts in Wealth to calculate.</div>}
+          </>) : <div className="empty">Add accounts in Portfolio to calculate.</div>}
         </Card>
         <Card title="Current allocation">
           {p.rows.length ? (<>

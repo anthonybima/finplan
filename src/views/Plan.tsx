@@ -4,7 +4,10 @@ import type { ViewProps } from '../App';
 import type { AssetClass, Budget, Goal } from '../lib/types';
 import { EXPENSE_CATEGORIES, NEEDS } from '../lib/types';
 import { averages, budgetStatus, byCategory, monthRange } from '../lib/analytics';
-import { ASSUMPTIONS, goalMonteCarlo } from '../lib/risk';
+import { ASSUMPTIONS } from '../lib/risk';
+import { goalOdds, incomePct } from '../lib/projection';
+import { MAIN, portfolioList } from '../lib/portfolios';
+import { Dot, PortfolioBar, usePortfolio } from '../components/PortfolioBar';
 import { addMonths, fmtDate, money, pct, today } from '../lib/format';
 import { uid } from '../lib/store';
 import { Card, Field, Modal, MoneyInput, Progress, toast } from '../components/ui';
@@ -17,6 +20,13 @@ export default function Plan({ data, update }: ViewProps) {
   const totalBudget = data.budgets.reduce((s, b) => s + b.limit, 0);
   const totalSpent = status.reduce((s, b) => s + b.spent, 0);
   const { dayOfMonth, daysInMonth } = monthRange(0);
+  const [cur, pick] = usePortfolio(data);
+  const pfs = portfolioList(data.settings), pfName = (id?: string) => pfs.find((p) => p.id === (id || MAIN))?.name || 'Personal';
+  const odds = useMemo(() => new Map(data.goals.map((g) => [g.id, goalOdds(data, g, 1500)])), [data.goals, data.accounts, data.txns, data.settings]);
+  const goals = data.goals.filter((g) => cur === 'all' || (g.portfolio || MAIN) === cur);
+  // per portfolio: how many goals, total target, progress and average odds
+  const summary = pfs.map((p) => { const l = data.goals.filter((g) => (g.portfolio || MAIN) === p.id), t = l.reduce((s, g) => s + g.target, 0), c = l.reduce((s, g) => s + g.current, 0);
+    return { ...p, n: l.length, target: t, progress: t ? c / t : 0, odds: l.length ? l.reduce((s, g) => s + odds.get(g.id)!.probability, 0) / l.length : 0, split: incomePct(data.settings, p.id) }; }).filter((r) => r.n);
 
   const suggest = () => {
     const m = new Map<string, number>();
@@ -78,18 +88,30 @@ export default function Plan({ data, update }: ViewProps) {
         </Card>
 
         <Card title="Goals" action={<button className="btn sm primary" onClick={() => setEditG('new')}><Plus size={14} /> New goal</button>}>
-          {data.goals.map((g) => <GoalRow key={g.id} g={g} onClick={() => setEditG(g)} />)}
+          {pfs.length > 1 && <PortfolioBar data={data} cur={cur} onPick={pick} />}
+          {goals.map((g) => <GoalRow key={g.id} g={g} mc={odds.get(g.id)!} portfolio={pfs.length > 1 ? pfName(g.portfolio) : undefined} onClick={() => setEditG(g)} />)}
+          {data.goals.length > 0 && !goals.length && <div className="empty">No goals in this portfolio yet.</div>}
           {!data.goals.length && <div className="empty"><Target size={26} /><br />Add goals like an emergency fund, house down payment, education or Hajj.</div>}
         </Card>
       </div>
+      {summary.length > 0 && pfs.length > 1 && (
+        <Card title="Goals by portfolio" className="mt" action={<span className="small muted">odds use each portfolio's own return and income share</span>}>
+          <div className="scroll-x"><table className="table">
+            <thead><tr><th>Portfolio</th><th className="r">Goals</th><th className="r">Target</th><th className="r">Progress</th><th className="r">Avg. odds</th><th className="r hide-m">Income share</th></tr></thead>
+            <tbody>{summary.map((r) => (
+              <tr key={r.id} className="clickable" onClick={() => pick(r.id)}><td><Dot c={r.color} /> {r.name}</td><td className="r">{r.n}</td><td className="r">{money(r.target, true)}</td>
+                <td className="r">{pct(r.progress, 0)}</td><td className="r"><span className={`pill ${r.odds >= 0.8 ? 'good' : r.odds >= 0.5 ? 'warn' : 'bad'}`}>{pct(r.odds, 0)}</span></td><td className="r hide-m">{r.split ? `${r.split}%` : '—'}</td></tr>))}
+            </tbody>
+          </table></div>
+        </Card>
+      )}
       {editB && <BudgetModal b={editB === 'new' ? undefined : editB} onClose={() => setEditB(null)} update={update} used={data.budgets.map((b) => b.category)} />}
-      {editG && <GoalModal g={editG === 'new' ? undefined : editG} onClose={() => setEditG(null)} update={update} />}
+      {editG && <GoalModal data={data} defaultPortfolio={cur === 'all' ? MAIN : cur} g={editG === 'new' ? undefined : editG} onClose={() => setEditG(null)} update={update} />}
     </>
   );
 }
 
-function GoalRow({ g, onClick }: { g: Goal; onClick: () => void }) {
-  const mc = useMemo(() => goalMonteCarlo(g, 1500), [g]);
+function GoalRow({ g, mc, portfolio, onClick }: { g: Goal; mc: ReturnType<typeof goalOdds>; portfolio?: string; onClick: () => void }) {
   const tone = mc.probability >= 0.8 ? 'good' : mc.probability >= 0.5 ? 'warn' : 'bad';
   return (
     <div className="item" style={{ cursor: 'pointer', alignItems: 'flex-start' }} onClick={onClick}>
@@ -97,7 +119,7 @@ function GoalRow({ g, onClick }: { g: Goal; onClick: () => void }) {
         <div className="row between"><span className="title">{g.name}</span><span className={`pill ${tone}`}>{pct(mc.probability, 0)} likely</span></div>
         <div className="mt-s"><Progress value={g.target ? g.current / g.target : 0} tone="none" /></div>
         <div className="small muted mt-s">
-          {money(g.current, true)} of {money(g.target, true)} · by {fmtDate(g.targetDate)} ({mc.months} mo) · {ASSUMPTIONS[g.assetClass].label}<br />
+          {money(g.current, true)} of {money(g.target, true)} · by {fmtDate(g.targetDate)} ({mc.months} mo) · {mc.viaPortfolio ? `${portfolio} portfolio mix` : ASSUMPTIONS[g.assetClass].label}{portfolio && !mc.viaPortfolio ? ` · ${portfolio}` : ''}<br />
           Saving {money(g.monthlyContribution)}/mo · needed ≈ <b style={{ color: mc.required > g.monthlyContribution ? 'var(--bad)' : 'var(--good)' }}>{money(mc.required)}/mo</b> ·
           range {money(mc.p10, true)} – {money(mc.p90, true)}
         </div>
@@ -123,10 +145,11 @@ function BudgetModal({ b, onClose, update, used }: { b?: Budget; onClose: () => 
   );
 }
 
-function GoalModal({ g, onClose, update }: { g?: Goal; onClose: () => void; update: ViewProps['update'] }) {
-  const [x, setX] = useState<Goal>(g ?? { id: uid(), name: '', target: 0, current: 0, targetDate: addMonths(today(), 24), monthlyContribution: 0, assetClass: 'deposit' });
+function GoalModal({ data, defaultPortfolio, g, onClose, update }: { data: ViewProps['data']; defaultPortfolio: string; g?: Goal; onClose: () => void; update: ViewProps['update'] }) {
+  const pfs = portfolioList(data.settings);
+  const [x, setX] = useState<Goal>(g ?? { id: uid(), name: '', target: 0, current: 0, targetDate: addMonths(today(), 24), monthlyContribution: 0, assetClass: 'deposit', ...(defaultPortfolio === MAIN ? {} : { portfolio: defaultPortfolio }) });
   const set = (p: Partial<Goal>) => setX((y) => ({ ...y, ...p }));
-  const mc = useMemo(() => (x.target > 0 ? goalMonteCarlo(x, 1000) : null), [x]);
+  const mc = useMemo(() => (x.target > 0 ? goalOdds({ ...data, goals: data.goals.filter((y) => y.id !== x.id) }, x, 1000) : null), [x]);
   return (
     <Modal title={g ? 'Edit goal' : 'New goal'} onClose={onClose}>
       <div className="form">
@@ -135,12 +158,15 @@ function GoalModal({ g, onClose, update }: { g?: Goal; onClose: () => void; upda
         <Field label="Saved so far"><MoneyInput value={x.current} onChange={(current) => set({ current })} /></Field>
         <Field label="Target date"><input className="input" type="date" value={x.targetDate} onChange={(e) => set({ targetDate: e.target.value })} /></Field>
         <Field label="Monthly contribution"><MoneyInput value={x.monthlyContribution} onChange={(monthlyContribution) => set({ monthlyContribution })} /></Field>
+        {pfs.length > 1 && <Field label="Portfolio" full><select className="input" aria-label="Goal portfolio" value={x.portfolio || MAIN} onChange={(e) => set({ portfolio: e.target.value === MAIN ? undefined : e.target.value })}>
+          {pfs.map((p) => <option key={p.id} value={p.id}>{p.name}{incomePct(data.settings, p.id) ? ` (gets ${incomePct(data.settings, p.id)}% of income)` : ''}</option>)}</select></Field>}
         <Field label="Invested in" full><select className="input" value={x.assetClass} onChange={(e) => set({ assetClass: e.target.value as AssetClass })}>
           {(Object.keys(ASSUMPTIONS) as AssetClass[]).map((c) => <option key={c} value={c}>{ASSUMPTIONS[c].label} (~{pct(ASSUMPTIONS[c].ret, 1)}/yr, vol {pct(ASSUMPTIONS[c].vol, 0)})</option>)}</select></Field>
       </div>
       {mc && (
         <div className="card mt" style={{ background: 'var(--bg)' }}>
           <div className="kv"><span>Chance of reaching target (Monte Carlo, 1,000 runs)</span><b>{pct(mc.probability, 0)}</b></div>
+          {mc.viaPortfolio && <div className="small muted">Uses this portfolio's own mix and income share (not “Invested in”).</div>}
           <div className="kv"><span>Monthly saving needed (expected return)</span><b>{money(mc.required)}</b></div>
           <div className="kv"><span>Likely outcome (10th – 90th pct)</span><b>{money(mc.p10, true)} – {money(mc.p90, true)}</b></div>
         </div>

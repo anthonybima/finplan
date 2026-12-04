@@ -12,7 +12,7 @@ import { today } from './format';
 
 export interface ServerData { rev: number; data: AppData | null }
 /** Collections and the field that keys a row (the server uses the same map). */
-const KEYS = { accounts: 'id', txns: 'id', holdings: 'id', goals: 'id', devices: 'id', policies: 'id', budgets: 'category', snapshots: 'date' } as const;
+const KEYS = { accounts: 'id', txns: 'id', holdings: 'id', goals: 'id', devices: 'id', policies: 'id', allocations: 'id', budgets: 'category', snapshots: 'date' } as const;
 
 /** Who is signed in: the FinPlan Cloud email (website) or the connector's identity (inside Claude). Throws when neither. */
 export async function identify(): Promise<string> {

@@ -13,7 +13,7 @@ import { Field, Modal, toast } from './ui';
 type Upd = (fn: (d: AppData) => AppData) => void;
 const amt = (p: Policy, n?: number) => (n == null ? '' : p.currency && p.currency !== 'IDR' ? fmtFx(n, p.currency) : money(n, true));
 
-/** Wealth → Insurance: policies with coverage and premiums. Never added to net worth. */
+/** Portfolio → Insurance: policies with coverage and premiums. Never added to net worth. */
 export function InsuranceSection({ data, update }: { data: AppData; update: Upd }) {
   const list = (data.policies || []).slice().sort((a, z) => (a.status === 'active' ? 0 : 1) - (z.status === 'active' ? 0 : 1) || (z.coverage || 0) - (a.coverage || 0));
   const [open, setOpen] = useState(() => { try { return localStorage.getItem('finplan.insOpen') !== '0'; } catch { return true; } });
@@ -82,7 +82,7 @@ function PolicyModal({ p, data, update, onClose }: { p?: Policy; data: AppData; 
         <Field label="Status"><select className="input" value={x.status || 'active'} onChange={(e) => set({ status: e.target.value as Policy['status'] })}><option value="active">Active</option><option value="lapsed">Lapsed</option><option value="ended">Ended</option></select></Field>
         <Field label="Notes" full><input className="input" value={x.notes ?? ''} placeholder="e.g. rider, hospital plan, agent contact" onChange={(e) => set({ notes: e.target.value || undefined })} /></Field>
       </div>
-      <p className="small muted">Insurance is protection, not wealth: it is not added to net worth. If a unit-link has an investment value you want counted, track that value as a fund account in Wealth.</p>
+      <p className="small muted">Insurance is protection, not wealth: it is not added to net worth. If a unit-link has an investment value you want counted, track that value as a fund account in Portfolio.</p>
       <div className="row between mt">
         {p ? <button className="btn danger" onClick={() => { if (!arm) { setArm(true); setTimeout(() => setArm(false), 4000); return; } update((d) => ({ ...d, policies: (d.policies || []).filter((q) => q.id !== p.id) })); toast('Policy deleted'); onClose(); }}><Trash2 size={15} /> {arm ? 'Tap again to delete' : 'Delete'}</button> : <span />}
         <div className="row" style={{ gap: 8 }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save</button></div>

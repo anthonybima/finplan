@@ -25,7 +25,7 @@ export interface Account {
   updatedAt: string;
   synced?: Source; // managed automatically by a connection
   opened?: string; // year the account was opened / asset bought: "2019" (or "2019-03")
-  group?: string;  // bank / app / insurer, e.g. "Mayapada": accounts are grouped by it in Wealth
+  group?: string;  // bank / app / insurer, e.g. "Mayapada": accounts are grouped by it in Portfolio
   currency?: string;    // account currency (ISO, e.g. USD, SGD); absent / IDR = rupiah
   fxBalance?: number;   // amount in that currency; `balance` is its rupiah value at the current rate (lib/fx.ts)
   maturity?: string;    // maturity date (bonds, time deposits), YYYY-MM-DD
@@ -69,6 +69,23 @@ export interface Goal {
   targetDate: string; // YYYY-MM-DD
   monthlyContribution: number;
   assetClass: AssetClass; // where the money is invested
+  portfolio?: string; // portfolio id (Settings.portfolios); missing = 'main'
+}
+
+/** One slice of the income split rule: share of income for a portfolio, and where in that portfolio the money should go. */
+export interface IncomeShare { portfolio: string; pct: number; account?: string }
+/** An income transaction split across portfolios (lib/incomeSplit.ts): a draft until the money is marked dispersed. */
+export interface Allocation {
+  id: string;
+  txn: string; // income txn id
+  date: string;
+  amount: number;
+  source?: string; // account id the income landed in (txn.account)
+  splits: (IncomeShare & { amount: number })[];
+  status: 'draft' | 'dispersed';
+  dispersedAt?: string;
+  note?: string;
+  moves?: { txn: string; from: string; to: string; amount: number }[]; // transfers made when dispersed, so undo can reverse them
 }
 
 export interface Snapshot {
@@ -119,7 +136,9 @@ export interface Settings {
   monthlyIncomeTarget?: number;
   usdIdr: number;
   usdIdrAt?: string;
-  portfolios?: { id: string; name: string; color?: string }[]; // user-defined Wealth portfolios; 'main' (Personal) always exists
+  portfolios?: { id: string; name: string; color?: string }[]; // user-defined portfolios; 'main' (Personal) always exists
+  incomeSplit?: IncomeShare[]; // how income is split across portfolios (pct sums to 100)
+  incomeSplitSince?: string;   // YYYY-MM-DD the rule was first set: only income from then on gets a draft
   fxRates?: Record<string, { rate: number; at: string; src: 'live' | 'manual' | 'default' }>; // rupiah per unit, other than USD
   connections: Partial<Record<Source, ConnectionState>>;
   privacyNoProxy?: boolean;
@@ -149,6 +168,8 @@ export interface AppData {
   devices?: import('./devices').DeviceRec[];
   /** Insurance policies: never counted in net worth (lib/insurance.ts) */
   policies?: import('./insurance').Policy[];
+  /** Income split drafts / dispersed allocations (lib/incomeSplit.ts) */
+  allocations?: Allocation[];
 }
 
 export const EXPENSE_CATEGORIES = [

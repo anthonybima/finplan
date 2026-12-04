@@ -13,6 +13,9 @@ import { costIDR, SOURCE_LABEL, syncAccounts, valueIDR } from '../lib/holdings';
 import { detectInstitution, groupOf, knownGroups } from '../lib/institutions';
 import { cleanNo, fmtNo, refOf, showNo } from '../lib/accountNo';
 import BulkEditAccounts from '../components/BulkEditAccounts';
+import { Dot, PortfolioBar, usePortfolio } from '../components/PortfolioBar';
+import { IncomeSplit } from '../components/IncomeSplit';
+import { ProjectionCard } from '../components/Projection';
 import { DemoBanner } from '../components/DemoBanner';
 import { InsuranceSection } from '../components/Insurance';
 import { bondInfo, maturityLabel } from '../lib/bonds';
@@ -34,7 +37,7 @@ function CurrencyCard({ data }: { data: ViewProps['data'] }) {
   if (!rows.length) return null;
   const net = rows.reduce((s, r) => s + r.netIdr, 0);
   return (
-    <Card title="Wealth by currency" className="mt" action={<span className="small"><b>{money(net)}</b> · ≈ <b>{usdOf(data.settings, net)}</b></span>}>
+    <Card title="Portfolio by currency" className="mt" action={<span className="small"><b>{money(net)}</b> · ≈ <b>{usdOf(data.settings, net)}</b></span>}>
       <div className="scroll-x"><table className="table">
         <thead><tr><th>Currency</th><th className="r">Amount</th><th className="r">In rupiah</th><th className="r">In US$</th><th className="r hide-m">Share of assets</th></tr></thead>
         <tbody>{rows.map((r) => (
@@ -80,7 +83,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
   );
 }
 import { Table2 } from 'lucide-react';
-import { MAIN, portfolioData, portfolioList, portfolioOf, portfolioTotals, rememberPortfolio, selectedPortfolio, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
+import { MAIN, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
 export { groupOf };
 const signed = (a: Account) => (a.kind === 'debt' ? -a.balance : a.balance);
 export function groupAccounts(accts: Account[]) {
@@ -200,14 +203,15 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
 }
 
 /** Extra sections as tabs, so the page stays one screen. */
-function MoreTabs({ data, update }: { data: ViewProps['data']; update: ViewProps['update'] }) {
-  const fx = usedCurrencies(data).length > 0;
-  const tabs = [{ v: 'alloc', l: 'Allocation' }, { v: 'currency', l: 'By currency' }, ...(fx ? [{ v: 'rates', l: 'Rates' }] : []), { v: 'year', l: 'By year' }];
+function MoreTabs({ data, full, cur, update }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; update: ViewProps['update'] }) {
+  const fx = usedCurrencies(data).length > 0, drafts = (full.allocations || []).filter((a) => a.status === 'draft').length;
+  const tabs = [{ v: 'alloc', l: 'Allocation' }, ...(cur === 'all' ? [{ v: 'split', l: `Income split${drafts ? ` (${drafts})` : ''}` }] : []), { v: 'currency', l: 'By currency' }, ...(fx ? [{ v: 'rates', l: 'Rates' }] : []), { v: 'year', l: 'By year' }];
   const [tab, setTab] = useState(() => { try { return localStorage.getItem('finplan.wealthTab') || 'alloc'; } catch { return 'alloc'; } });
   const pick = (v: string) => { const n = tab === v ? 'none' : v; setTab(n); try { localStorage.setItem('finplan.wealthTab', n); } catch { /* */ } };
   return (
     <div className="mt">
       <div className="tabs-row">{tabs.map((t) => <button key={t.v} className={`chip ${tab === t.v ? 'on' : ''}`} onClick={() => pick(t.v)}>{t.l}</button>)}</div>
+      {tab === 'split' && cur === 'all' && <IncomeSplit data={full} update={update} />}
       {tab === 'alloc' && <AllocationCard data={data} update={update} />}
       {tab === 'currency' && <CurrencyCard data={data} />}
       {tab === 'rates' && fx && <RatesCard data={data} update={update} />}
@@ -236,10 +240,8 @@ const KIND_ICON = { bank: Landmark, ewallet: Smartphone, cash: Banknote, investm
 
 export default function Wealth({ data: full, update, go, openImport, enterBalances }: ViewProps) {
   // one portfolio selected: every list, total and tab below gets that portfolio's slice of the data (insurance and groups stay global)
-  const [pf, setPf] = useState(() => selectedPortfolio(full.settings));
+  const [cur, pick] = usePortfolio(full);
   const pfs = portfolioList(full.settings);
-  const cur = pfs.some((p) => p.id === pf) ? pf : 'all'; // a deleted portfolio falls back to All
-  const pick = (v: string) => { setPf(v); rememberPortfolio(v); };
   const data = useMemo(() => portfolioData(full, cur), [full, cur]);
   const [pfEdit, setPfEdit] = useState<string | null>(null); // '' = new portfolio
   const b = balances(data.accounts);
@@ -266,7 +268,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   return (
     <>
       <div className="page-head wealth-head">
-        <div><h1>Wealth</h1><div className="sub hide-m">Accounts, investments and debts — update balances weekly</div></div>
+        <div><h1>Portfolio</h1><div className="sub hide-m">Accounts, investments and debts — update balances weekly</div></div>
         <div className="row" style={{ gap: 6 }}>
           <button className="btn primary" onClick={() => setEdit('new')}><Plus size={16} /> <span className="hide-m">Add account</span></button>
           <div className="menu-wrap">
@@ -350,7 +352,8 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       )}
       {!bulkEdit && <InsuranceSection data={full} update={update} />}
       {cur === 'all' && pfs.length > 1 && <PortfoliosCard data={full} onPick={pick} />}
-      <MoreTabs data={data} update={update} />
+      {cur !== 'all' && <ProjectionCard data={full} pid={cur} name={pfs.find((p) => p.id === cur)?.name || ''} />}
+      <MoreTabs data={data} full={full} cur={cur} update={update} />
       {!data.accounts.length && <Card className="mt"><div className="empty">Add your bank accounts, e-wallets (GoPay, OVO, DANA…), investments (stocks, mutual funds, SBN, gold, crypto) and debts (KPR, car loan, credit cards, paylater).</div></Card>}
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
@@ -440,7 +443,7 @@ function AccountModal({ a, onClose, update, groups, settings, pfs, defaultPortfo
           <Field label={`${x.kind === 'debt' ? 'Outstanding balance' : 'Balance'} in ${x.currency}`}><input className="input" inputMode="decimal" aria-label="Balance in currency" placeholder="e.g. 12500.50" defaultValue={x.fxBalance ?? ''} key={x.currency} onChange={(e) => { setBalTouched(true); set({ fxBalance: parseFxAmount(e.target.value) }); }} />
             <div className="small muted mt-xs">≈ {money(Math.round((x.fxBalance ?? 0) * rate))} at {fmtRate(rate)}</div>{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>
           <Field label={`${x.currency}/IDR rate`}><input className="input" inputMode="decimal" aria-label="Rate" defaultValue={rate || ''} key={'r' + x.currency} onChange={(e) => setRate(parseFxAmount(e.target.value))} />
-            <div className="small muted mt-xs">Used for all {x.currency} accounts. {rateInfo(settings, x.currency!).src === 'live' ? 'Live rate.' : 'Type your bank’s rate, or use Update rates in Wealth.'}</div></Field>
+            <div className="small muted mt-xs">Used for all {x.currency} accounts. {rateInfo(settings, x.currency!).src === 'live' ? 'Live rate.' : 'Type your bank’s rate, or use Update rates in Portfolio.'}</div></Field>
         </> : <Field label={x.kind === 'debt' ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
         <Field label="Bank / app (group)"><input className="input" list="acct-groups" value={x.group ?? ''} placeholder={guess ? `${guess} (auto)` : 'e.g. Mayapada'} onChange={(e) => set({ group: e.target.value || undefined })} />
           <datalist id="acct-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></Field>
@@ -541,7 +544,7 @@ function ByYear({ data }: { data: ViewProps['data'] }) {
   const totalAssets = rows.reduce((s, r) => s + r.assets, 0) || 1;
   const max = Math.max(1, ...rows.map((r) => Math.max(r.assets, r.debt)));
   return (
-    <Card title={<><CalendarDays size={17} style={{ verticalAlign: -3 }} /> Wealth by year opened</>} className="mt">
+    <Card title={<><CalendarDays size={17} style={{ verticalAlign: -3 }} /> Portfolio by year opened</>} className="mt">
       {!known.length ? <div className="small muted">No years yet. Switch to <b>Table</b> and type the year each account was opened or each position first bought (or include a <i>Since</i> column when you import data).</div> : (
         <div className="scroll-x"><table className="table year-table">
           <thead><tr><th>Year</th><th className="hide-m">Items</th><th style={{ width: '40%' }}></th><th className="r">Assets today</th><th className="r">Share</th><th className="r">Debt</th></tr></thead>
@@ -563,22 +566,6 @@ function ByYear({ data }: { data: ViewProps['data'] }) {
 }
 
 const PF_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
-const Dot = ({ c }: { c?: string }) => (c ? <span className="pf-dot" style={{ background: c }} /> : null);
-
-/** Portfolio switcher: All, one chip per portfolio, + New; the active portfolio has a pencil to rename / assign accounts. */
-function PortfolioBar({ data, cur, onPick, onEdit }: { data: ViewProps['data']; cur: string; onPick: (v: string) => void; onEdit: (id: string) => void }) {
-  return (
-    <div className="pf-bar" role="group" aria-label="Portfolio">
-      {[{ id: 'all', name: 'All' } as Portfolio, ...portfolioList(data.settings)].map((p) => (
-        <span key={p.id} className={`chip pf-chip ${cur === p.id ? 'on' : ''}`}>
-          <button className="pf-pick" onClick={() => onPick(p.id)} aria-pressed={cur === p.id}><Dot c={p.color} />{p.name}</button>
-          {cur === p.id && p.id !== 'all' && <button className="pf-edit" aria-label={`Edit portfolio ${p.name}`} title="Rename, colour, choose accounts" onClick={() => onEdit(p.id)}><Pencil size={12} /></button>}
-        </span>))}
-      <button className="chip pf-new" onClick={() => onEdit('')}>+ New<span className="hide-m"> portfolio</span></button>
-    </div>
-  );
-}
-
 /** All portfolios side by side; tap one to switch to it. */
 function PortfoliosCard({ data, onPick }: { data: ViewProps['data']; onPick: (v: string) => void }) {
   const rows = useMemo(() => portfolioTotals(data), [data]);

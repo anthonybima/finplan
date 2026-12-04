@@ -1,6 +1,7 @@
 import type { AppData } from './types';
 import { anomalies, budgetStatus } from './analytics';
-import { goalMonteCarlo, healthMetrics, portfolioStats, riskProfile, ASSUMPTIONS } from './risk';
+import { healthMetrics, portfolioStats, riskProfile, ASSUMPTIONS } from './risk';
+import { goalOdds } from './projection';
 import { money, pct } from './format';
 
 export type Level = 'critical' | 'warning' | 'tip' | 'good';
@@ -15,7 +16,7 @@ export function generateAdvice(d: AppData): Advice[] {
   const prof = riskProfile(d.settings.risk);
 
   if (!d.txns.length) out.push({ level: 'tip', area: 'Data', title: 'Add your first transactions', detail: 'Import a CSV/Excel export from your bank or e-wallet app, or add entries manually. Advice gets sharper with 2–3 months of history.', action: 'Go to Transactions → Import' });
-  if (!d.accounts.length) out.push({ level: 'tip', area: 'Data', title: 'Add your accounts', detail: 'List bank accounts, e-wallets, investments and debts so net worth and risk can be calculated.', action: 'Go to Wealth → Add account' });
+  if (!d.accounts.length) out.push({ level: 'tip', area: 'Data', title: 'Add your accounts', detail: 'List bank accounts, e-wallets, investments and debts so net worth and risk can be calculated.', action: 'Go to Portfolio → Add account' });
 
   // Cash flow
   if (avg.income > 0 && avg.savings < 0) out.push({ level: 'critical', area: 'Cash flow', title: 'You are spending more than you earn', detail: `Average deficit of ${money(-avg.savings)} per month over the last ${avg.monthsUsed} month(s).`, action: 'Set budgets on your top 3 categories and cut wants first.' });
@@ -63,7 +64,7 @@ export function generateAdvice(d: AppData): Advice[] {
 
   // Goals
   for (const g of d.goals) {
-    const mc = goalMonteCarlo(g, 800);
+    const mc = goalOdds(d, g, 800);
     if (mc.probability < 0.5) out.push({ level: 'warning', area: 'Goals', title: `"${g.name}" is off track (${pct(mc.probability, 0)} chance)`, detail: `Needs about ${money(mc.required)}/month vs ${money(g.monthlyContribution)} planned.`, action: 'Increase contributions, extend the date, or lower the target.' });
     else if (mc.probability >= 0.8) out.push({ level: 'good', area: 'Goals', title: `"${g.name}" on track (${pct(mc.probability, 0)})`, detail: `Median outcome ${money(mc.p50)} vs target ${money(g.target)}.` });
   }

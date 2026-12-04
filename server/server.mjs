@@ -56,6 +56,7 @@ const COLLECTIONS = {
   snapshots: { key: 'date', cols: { date: T('date'), net_worth: N('netWorth'), assets: N('assets'), liabilities: N('liabilities') } },
   holdings:  { key: 'id', cols: { source: T('source'), symbol: T('symbol'), asset_class: T('assetClass'), qty: N('qty'), avg_price: N('avgPrice'), price: N('price'), currency: T('currency') } },
   policies:  { key: 'id', cols: { name: T('name'), insurer: T('insurer'), type: T('type'), coverage: N('coverage'), premium: N('premium'), currency: T('currency') } },
+  allocations: { key: 'id', cols: { date: T('date'), amount: N('amount'), status: T('status'), txn: T('txn') } },
   devices:   { key: 'id', cols: { name: T('name'), status: T('status'), last_seen: T('lastSeen') } },
 };
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
@@ -74,6 +75,7 @@ CREATE TABLE IF NOT EXISTS budgets (uid TEXT NOT NULL, id TEXT NOT NULL, categor
 CREATE TABLE IF NOT EXISTS goals (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, target REAL, current REAL, target_date TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
 CREATE TABLE IF NOT EXISTS snapshots (uid TEXT NOT NULL, id TEXT NOT NULL, date TEXT, net_worth REAL, assets REAL, liabilities REAL, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
 CREATE TABLE IF NOT EXISTS policies (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, insurer TEXT, type TEXT, coverage REAL, premium REAL, currency TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS allocations (uid TEXT NOT NULL, id TEXT NOT NULL, date TEXT, amount REAL, status TEXT, txn TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
 CREATE TABLE IF NOT EXISTS devices (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, status TEXT, last_seen TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
 CREATE TABLE IF NOT EXISTS audit (at TEXT NOT NULL, uid TEXT, event TEXT NOT NULL, detail TEXT);`);
 
@@ -507,7 +509,7 @@ async function handleMcp(req, res) {
     if (!r || r.jsonrpc !== '2.0' || typeof r.method !== 'string') return { jsonrpc: '2.0', id: r?.id ?? null, error: { code: -32600, message: 'Invalid request' } };
     if (r.id === undefined || r.id === null) return null; // notification
     try {
-      if (r.method === 'initialize') return { jsonrpc: '2.0', id: r.id, result: { protocolVersion: r.params?.protocolVersion || '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'FinPlan Cloud', title: 'FinPlan Cloud', version: '1.0.0' }, instructions: 'FinPlan Cloud stores the user\'s FinPlan data (accounts, transactions, holdings, budgets, goals, snapshots, policies, devices). Read it with data_get (in parts), change it with data_put (same body as PUT /api/data), poll data_rev. Legacy encrypted sync copies are ciphertext.' } };
+      if (r.method === 'initialize') return { jsonrpc: '2.0', id: r.id, result: { protocolVersion: r.params?.protocolVersion || '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'FinPlan Cloud', title: 'FinPlan Cloud', version: '1.0.0' }, instructions: 'FinPlan Cloud stores the user\'s FinPlan data (accounts, transactions, holdings, budgets, goals, snapshots, policies, allocations, devices). Read it with data_get (in parts), change it with data_put (same body as PUT /api/data), poll data_rev. Legacy encrypted sync copies are ciphertext.' } };
       if (r.method === 'ping') return { jsonrpc: '2.0', id: r.id, result: {} };
       if (r.method === 'tools/list') return { jsonrpc: '2.0', id: r.id, result: { tools: MCP_TOOLS } };
       if (r.method === 'resources/list') return { jsonrpc: '2.0', id: r.id, result: { resources: [] } };

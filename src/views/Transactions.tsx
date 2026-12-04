@@ -5,6 +5,7 @@ import type { AppData, Txn, TxnType } from '../lib/types';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../lib/types';
 import { fmtDate, money, today } from '../lib/format';
 import { uid } from '../lib/store';
+import { wantsDraft } from '../lib/incomeSplit';
 import { convert, dedupe, exportTxnsCSV, guessMapping, readFile, type Mapping, type Sheet } from '../lib/importer';
 import { Card, Field, Modal, MoneyInput, Seg, toast } from '../components/ui';
 
@@ -84,7 +85,7 @@ export function TxnModal({ data, update, txn, onClose }: { data: AppData; update
   const save = () => {
     if (!t.amount) return toast('Enter an amount');
     update((d) => ({ ...d, txns: txn ? d.txns.map((x) => (x.id === t.id ? t : x)) : [t, ...d.txns] }));
-    toast(txn ? 'Saved' : 'Transaction added'); onClose();
+    toast(txn ? 'Saved' : wantsDraft(data.settings, t) ? 'Transaction added · income split draft ready (Portfolio → Income split)' : 'Transaction added'); onClose();
   };
   return (
     <Modal title={txn ? 'Edit transaction' : 'Add transaction'} onClose={onClose}>

@@ -19,7 +19,7 @@ FinPlan is a **personal** finance app with **no server and no database**. Hostin
 | **Browser ID** | Random per-install ID (`FP-XXXX-XXXX`) + environment fingerprint, shown on the login screen and in Settings → This device, and recorded in sign-in history. |
 
 ## Account numbers
-Full account numbers are stored only inside the user's encrypted vault (AES-256-GCM) and the end-to-end encrypted sync copy; exports you make (Excel/CSV) contain them in plain text, so treat those files as private. Security is at sign-in: once unlocked, Wealth shows full numbers (you can switch **Hide numbers** on, e.g. for screen sharing). Ask Claude's snapshot never includes account numbers (tested).
+Full account numbers are stored only inside the user's encrypted vault (AES-256-GCM) and the end-to-end encrypted sync copy; exports you make (Excel/CSV) contain them in plain text, so treat those files as private. Security is at sign-in: once unlocked, Portfolio shows full numbers (you can switch **Hide numbers** on, e.g. for screen sharing). Ask Claude's snapshot never includes account numbers (tested).
 
 ## Web hosting hardening (`npm run build:web`)
 - **Strict Content-Security-Policy**: scripts only from FinPlan itself (+ TradingView widgets), network only to the listed APIs, no plugins, no `<base>` hijack, no form posts, no framing.
