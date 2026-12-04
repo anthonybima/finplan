@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Download, FileUp, Plus, Search, Trash2, ArrowDownLeft, ArrowUpRight, Repeat } from 'lucide-react';
+import { Download, FileText, FileUp, Plus, Search, Trash2, ArrowDownLeft, ArrowUpRight, Repeat } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { AppData, Txn, TxnType } from '../lib/types';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../lib/types';
@@ -7,6 +7,8 @@ import { fmtDate, money, today } from '../lib/format';
 import { uid } from '../lib/store';
 import { wantsDraft } from '../lib/incomeSplit';
 import { convert, dedupe, exportTxnsCSV, guessMapping, readFile, type Mapping, type Sheet } from '../lib/importer';
+import StatementImport from '../components/StatementImport';
+import { selectedPortfolio } from '../lib/portfolios';
 import { Card, Field, Modal, MoneyInput, Seg, toast } from '../components/ui';
 
 export default function Transactions({ data, update }: ViewProps) {
@@ -16,6 +18,7 @@ export default function Transactions({ data, update }: ViewProps) {
   const [cat, setCat] = useState('all');
   const [edit, setEdit] = useState<Txn | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
+  const [stmt, setStmt] = useState(false);
   const [limit, setLimit] = useState(100);
 
   const months = useMemo(() => [...new Set(data.txns.map((t) => t.date.slice(0, 7)))].sort().reverse(), [data.txns]);
@@ -33,6 +36,7 @@ export default function Transactions({ data, update }: ViewProps) {
         <div><h1>Transactions</h1><div className="sub">{data.txns.length} records · import from bank / e-wallet apps or add manually</div></div>
         <div className="row">
           <button className="btn" onClick={() => setImporting(true)}><FileUp size={16} /> Import CSV / Excel</button>
+          <button className="btn" onClick={() => setStmt(true)}><FileText size={16} /> Import e-statement (PDF)</button>
           <button className="btn hide-m" onClick={() => exportTxnsCSV(list, acct)}><Download size={16} /> Export</button>
           <button className="btn primary" onClick={() => setEdit('new')}><Plus size={16} /> Add</button>
         </div>
@@ -63,7 +67,7 @@ export default function Transactions({ data, update }: ViewProps) {
               </div>
               <div className="grow">
                 <div className="title">{t.note || t.category}</div>
-                <div className="small muted">{fmtDate(t.date)} · {t.category} · {acct(t.account)}{t.source === 'import' ? ' · imported' : ''}</div>
+                <div className="small muted">{fmtDate(t.date)} · {t.category} · {acct(t.account)}{t.source !== 'manual' ? ' · imported' : ''}</div>
               </div>
               <div className={`amt ${t.type === 'income' ? 'pos' : ''}`}>{t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}{money(t.amount)}</div>
             </div>
@@ -73,6 +77,7 @@ export default function Transactions({ data, update }: ViewProps) {
         </div>
       </Card>
       {edit && <TxnModal data={data} update={update} txn={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
+      {stmt && <StatementImport data={data} update={update} portfolio={selectedPortfolio(data.settings)} onClose={() => setStmt(false)} />}
       {importing && <ImportModal data={data} update={update} onClose={() => setImporting(false)} />}
     </>
   );

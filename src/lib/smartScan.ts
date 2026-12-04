@@ -60,6 +60,7 @@ export async function availableEngines(): Promise<Engines> {
 /* --------------------------------------------- own Anthropic key (apps) */
 
 export const DEFAULT_MODEL = 'claude-sonnet-5-5';
+export const FAST_MODEL = 'claude-haiku-5-5'; // data capture runs on Haiku
 interface KeyCfg { apiKey: string; model: string }
 function parseKey(raw: string | null): KeyCfg | null {
   if (!raw) return null;
@@ -101,17 +102,17 @@ export async function runScan(inp: ScanInput): Promise<ScanResult> {
   return { engine: inp.engine, ...normaliseAI(raw, inp.hint) };
 }
 
-/** Ask Claude (in-artifact `sample`, or the user's own API key) to read files + prompt and return JSON. */
-export async function askVision(prompt: string, files: File[], engine: 'claude' | 'api', signal?: AbortSignal, onProgress?: (s: string) => void, what = 'your files'): Promise<any> {
+/** Ask Claude (in-artifact `sample`, or the user's own API key) to read files + prompt and return JSON. `fast` = data capture: Haiku. */
+export async function askVision(prompt: string, files: File[], engine: 'claude' | 'api', signal?: AbortSignal, onProgress?: (s: string) => void, what = 'your files', fast = false): Promise<any> {
   if (engine === 'claude') {
     const s = await claudeSample();
     if (!s) throw new Error('Claude is not available in this view.');
     if (files.some((f) => f.type === 'application/pdf')) throw new Error('Inside Claude, Smart scan reads images. Take a screenshot of the PDF page (or paste its text) instead.');
     onProgress?.(`Claude is reading ${what}…`);
-    try { return await s.json(prompt, { images: files.length ? files : undefined, signal, modelTier: 'default', cache: false }); }
+    try { return await s.json(prompt, { images: files.length ? files : undefined, signal, modelTier: fast ? 'quick' : 'default', cache: false }); }
     catch (e: any) { throw new Error(sampleError(e)); }
   }
-  return callAnthropic(prompt, files, onProgress);
+  return callAnthropic(prompt, files, onProgress, fast ? FAST_MODEL : undefined);
 }
 
 function sampleError(e: any): string {
@@ -153,7 +154,7 @@ async function downscale(f: File): Promise<Blob> {
   } catch { if (f.size < 4.5e6) return f; throw new Error(`${f.name} could not be read`); }
 }
 
-async function callAnthropic(prompt: string, files: File[], onProgress?: (s: string) => void): Promise<any> {
+async function callAnthropic(prompt: string, files: File[], onProgress?: (s: string) => void, model?: string): Promise<any> {
   const cfg = parseKey(await getSecret('anthropic'));
   if (!cfg) throw new Error('Add your Claude API key first (Smart scan → Settings), or use the on-device text reader.');
   if (files.length > 8) throw new Error('Scan up to 8 files at a time.');
@@ -163,7 +164,7 @@ async function callAnthropic(prompt: string, files: File[], onProgress?: (s: str
   const r = await request('https://api.anthropic.com/v1/messages', {
     method: 'POST', timeoutMs: 120000,
     headers: { 'content-type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: cfg.model, max_tokens: 8000, messages: [{ role: 'user', content: [...blocks, { type: 'text', text: prompt }] }] }),
+    body: JSON.stringify({ model: model || cfg.model, max_tokens: 8000, messages: [{ role: 'user', content: [...blocks, { type: 'text', text: prompt }] }] }),
   });
   let j: any; try { j = JSON.parse(r.text); } catch { throw new Error(`Claude API: HTTP ${r.status}`); }
   if (r.status >= 400) {

@@ -78,6 +78,10 @@ export function categorize(desc: string, type: TxnType, rules: CategoryRule[]): 
 
 const isTransfer = (d: string) => /\b(trsf|transfer|tf |pindah buku|top ?up|topup|isi saldo)\b/i.test(d);
 
+/** Category from the user's rules; plain transfers stay uncategorised. */
+export const autoCategory = (note: string, type: TxnType, rules: CategoryRule[]) =>
+  isTransfer(note) && !rules.some((ru) => note.toLowerCase().includes(ru.keyword)) ? (type === 'income' ? 'Other Income' : 'Other') : categorize(note, type, rules);
+
 export function convert(sheet: Sheet, m: Mapping, accountId: string, rules: CategoryRule[]): { txns: Txn[]; skipped: number } {
   const out: Txn[] = [];
   let skipped = 0;
@@ -101,7 +105,7 @@ export function convert(sheet: Sheet, m: Mapping, accountId: string, rules: Cate
     const type: TxnType = signed > 0 ? 'income' : 'expense';
     out.push({
       id: uid(), date, amount: Math.abs(signed), type, note, account: accountId, source: 'import',
-      category: isTransfer(note) && !rules.some((ru) => note.toLowerCase().includes(ru.keyword)) ? (type === 'income' ? 'Other Income' : 'Other') : categorize(note, type, rules),
+      category: autoCategory(note, type, rules),
     });
   }
   return { txns: out, skipped };

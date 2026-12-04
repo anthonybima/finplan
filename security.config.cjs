@@ -18,7 +18,7 @@ const csp = [
   "font-src 'self' data:",
   `connect-src ${connect.join(' ')}`,
   "frame-src https://*.tradingview.com https://www.tradingview-widget.com",
-  "worker-src 'self'",
+  "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",

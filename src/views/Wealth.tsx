@@ -1,6 +1,6 @@
 import { AllocationCard } from '../components/Allocation';
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
+import { Plus, Trash2, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { Account, AccountKind, AssetClass, Holding } from '../lib/types';
 import { balances, isLiquid } from '../lib/analytics';
@@ -83,6 +83,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
   );
 }
 import { Table2 } from 'lucide-react';
+import StatementImport from '../components/StatementImport';
 import { MAIN, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
 export { groupOf };
 const signed = (a: Account) => (a.kind === 'debt' ? -a.balance : a.balance);
@@ -251,6 +252,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem('finplan.wealthView2') as View) || 'compact'; } catch { return 'compact'; } });
   const pickView = (v: View) => { setView(v); try { localStorage.setItem('finplan.wealthView2', v); } catch { /* */ } };
   const [menu, setMenu] = useState(false);
+  const [stmt, setStmt] = useState(false);
   const [showCalc, setShowCalc] = useState(false);
   const [by, setBy] = useState<GroupBy>(() => { try { return (localStorage.getItem('finplan.wealthGroup') as GroupBy) || 'type'; } catch { return 'type'; } });
   const pickBy = (v: GroupBy) => { setBy(v); try { localStorage.setItem('finplan.wealthGroup', v); } catch { /* */ } };
@@ -276,6 +278,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
             {menu && <div className="menu-backdrop" onClick={() => setMenu(false)} />}
             {menu && <div className="menu" onClick={() => setMenu(false)}>
               <button onClick={() => openImport?.('auto')}><Upload size={15} /> Import data</button>
+              <button onClick={() => setStmt(true)}><FileText size={15} /> Import e-statement</button>
               <button onClick={() => setBulkEdit(true)}><Table2 size={15} /> Bulk edit</button>
               <button onClick={() => setGroupEdit('')}><FolderTree size={15} /> Groups</button>
               <button onClick={() => setReveal((v) => !v)}>{reveal ? <EyeOff size={15} /> : <Eye size={15} />} {reveal ? 'Hide account numbers' : 'Show account numbers'}</button>
@@ -284,6 +287,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
           </div>
         </div>
       </div>
+      {stmt && <StatementImport data={full} update={update} portfolio={cur} onClose={() => setStmt(false)} />}
       <PortfolioBar data={full} cur={cur} onPick={pick} onEdit={setPfEdit} />
       <DemoBanner data={full} update={update} />
       {view === 'compact' ? (

@@ -47,7 +47,8 @@
     "papaparse": "^5.7.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "lucide-react": "^1.70.0",
-    "@capacitor/core": "^7.0.0"
+    "@capacitor/core": "^7.0.0",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "vite": "^5.4.21",
