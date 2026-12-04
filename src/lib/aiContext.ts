@@ -16,6 +16,7 @@ import { wealthByYear } from './wealthYears';
 const r0 = (n: number) => Math.round(n);
 const pct = (n: number) => Math.round(n * 1000) / 10;
 
+/** Personal identifiers stay out of everything built here: Account.accountNo / owner / sptCode and Settings.taxpayer (NIK, NPWP, dependents) are never added (test/unit/spt.ts checks it). */
 export interface ContextOptions { includeNames: boolean; includeTxns: boolean }
 
 export function buildContext(d: AppData, o: ContextOptions = { includeNames: true, includeTxns: true }) {

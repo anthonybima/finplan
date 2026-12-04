@@ -1,4 +1,5 @@
 import { AllocationCard } from '../components/Allocation';
+import { SptCard, SptCodeSelect } from '../components/Spt';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -21,6 +22,8 @@ import { InsuranceSection } from '../components/Insurance';
 import { bondInfo, maturityLabel } from '../lib/bonds';
 import { fmtTenor, parseTenor } from '../lib/tenor';
 import { ccyInfo, CURRENCIES, exposure, fetchRates, fmtFx, fmtRate, isFx, parseFxAmount, rateInfo, rateOf, usdOf, usedCurrencies, withRate } from '../lib/fx';
+/** Small tag with the account holder's name (only when set). */
+const OwnerTag = ({ a }: { a: Account }) => (a.owner ? <> <span className="ccy-tag" title="Pemilik rekening">{a.owner}</span></> : null);
 const Ccy = ({ a }: { a: Account }) => <span className={`ccy-tag ${isFx(a) ? 'fx' : ''}`}>{a.currency || 'IDR'}</span>;
 
 /** Balance as the bank shows it: "US$ 12,500.00 ≈ Rp 206 jt" for foreign-currency accounts. */
@@ -84,7 +87,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
 }
 import { Table2 } from 'lucide-react';
 import StatementImport from '../components/StatementImport';
-import { MAIN, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
+import { MAIN, ownerData, ownerList, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
 export { groupOf };
 const signed = (a: Account) => (a.kind === 'debt' ? -a.balance : a.balance);
 export function groupAccounts(accts: Account[]) {
@@ -114,7 +117,7 @@ function CompactList({ data, by, reveal, onOpen, missing, onEnter }: { data: Vie
   const toggle = (n: string) => setOpen((o) => { const x = new Set(o); if (x.has(n)) x.delete(n); else x.add(n); return x; });
   const Row = ({ a }: { a: Account }) => (
     <button className="cl-acct" onClick={() => onOpen(a)}>
-      <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<span className="cl-sub">{[by !== 'bank' && groupOf(a) !== 'Other' && groupOf(a) !== a.name ? groupOf(a) : '', by !== 'type' ? KIND_LABEL[a.kind] : '', showNo(a, reveal), a.interestRate ? `${a.interestRate}%` : '', a.tenorMonths ? fmtTenor(a.tenorMonths) : '', a.maturity ? maturityLabel(a.maturity).split(' · ')[0] : ''].filter(Boolean).join(' · ')}</span></span>
+      <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<OwnerTag a={a} /><span className="cl-sub">{[by !== 'bank' && groupOf(a) !== 'Other' && groupOf(a) !== a.name ? groupOf(a) : '', by !== 'type' ? KIND_LABEL[a.kind] : '', showNo(a, reveal), a.interestRate ? `${a.interestRate}%` : '', a.tenorMonths ? fmtTenor(a.tenorMonths) : '', a.maturity ? maturityLabel(a.maturity).split(' · ')[0] : ''].filter(Boolean).join(' · ')}</span></span>
       <span className={`cl-amt ${a.kind === 'debt' ? 'neg' : ''}`}>{a.needsBalance ? <span className="muted small">not entered</span> : isFx(a) ? <>{a.kind === 'debt' ? '−' : ''}{fmtFx(a.fxBalance ?? 0, a.currency)}<span className="cl-sub r">≈ {money(a.balance, true)}</span></> : <>{a.kind === 'debt' ? '−' : ''}{money(a.balance, true)}</>}</span>
     </button>
   );
@@ -167,7 +170,7 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
   const sum = (l: Account[]) => l.reduce((s, a) => s + a.balance, 0);
   const AcctLine = ({ a }: { a: Account }) => (
     <button className="cl-acct" onClick={() => { onClose(); onOpen(a); }}>
-      <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<span className="cl-sub">{KIND_LABEL[a.kind]}{a.assetClass && a.kind !== 'debt' ? ` · ${ASSUMPTIONS[a.assetClass].label.split(' (')[0]}` : ''}{a.synced ? ' · synced' : ''}</span></span>
+      <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<OwnerTag a={a} /><span className="cl-sub">{KIND_LABEL[a.kind]}{a.assetClass && a.kind !== 'debt' ? ` · ${ASSUMPTIONS[a.assetClass].label.split(' (')[0]}` : ''}{a.synced ? ' · synced' : ''}</span></span>
       <span className="cl-amt">{isFx(a) ? <>{fmtFx(a.fxBalance ?? 0, a.currency)}<span className="cl-sub r">≈ {money(a.balance)}</span></> : money(a.balance)}</span>
     </button>
   );
@@ -206,7 +209,7 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
 /** Extra sections as tabs, so the page stays one screen. */
 function MoreTabs({ data, full, cur, update }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; update: ViewProps['update'] }) {
   const fx = usedCurrencies(data).length > 0, drafts = (full.allocations || []).filter((a) => a.status === 'draft').length;
-  const tabs = [{ v: 'alloc', l: 'Allocation' }, ...(cur === 'all' ? [{ v: 'split', l: `Income split${drafts ? ` (${drafts})` : ''}` }] : []), { v: 'currency', l: 'By currency' }, ...(fx ? [{ v: 'rates', l: 'Rates' }] : []), { v: 'year', l: 'By year' }];
+  const tabs = [{ v: 'alloc', l: 'Allocation' }, ...(cur === 'all' ? [{ v: 'split', l: `Income split${drafts ? ` (${drafts})` : ''}` }] : []), { v: 'currency', l: 'By currency' }, ...(fx ? [{ v: 'rates', l: 'Rates' }] : []), { v: 'year', l: 'By year' }, { v: 'spt', l: 'SPT Tahunan' }];
   const [tab, setTab] = useState(() => { try { return localStorage.getItem('finplan.wealthTab') || 'alloc'; } catch { return 'alloc'; } });
   const pick = (v: string) => { const n = tab === v ? 'none' : v; setTab(n); try { localStorage.setItem('finplan.wealthTab', n); } catch { /* */ } };
   return (
@@ -217,6 +220,7 @@ function MoreTabs({ data, full, cur, update }: { data: ViewProps['data']; full: 
       {tab === 'currency' && <CurrencyCard data={data} />}
       {tab === 'rates' && fx && <RatesCard data={data} update={update} />}
       {tab === 'year' && data.accounts.length > 0 && <ByYear data={data} />}
+      {tab === 'spt' && <SptCard data={full} update={update} />}
     </div>
   );
 }
@@ -243,7 +247,10 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   // one portfolio selected: every list, total and tab below gets that portfolio's slice of the data (insurance and groups stay global)
   const [cur, pick] = usePortfolio(full);
   const pfs = portfolioList(full.settings);
-  const data = useMemo(() => portfolioData(full, cur), [full, cur]);
+  const owners = useMemo(() => ownerList(full), [full]); // account holders; the filter shows once there is more than one
+  const [ownerPick, setOwnerPick] = useState('all');
+  const owner = owners.includes(ownerPick) && owners.length > 1 ? ownerPick : 'all';
+  const data = useMemo(() => ownerData(portfolioData(full, cur), owner), [full, cur, owner]);
   const [pfEdit, setPfEdit] = useState<string | null>(null); // '' = new portfolio
   const b = balances(data.accounts);
   const [edit, setEdit] = useState<Account | 'new' | null>(null);
@@ -289,6 +296,8 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       </div>
       {stmt && <StatementImport data={full} update={update} portfolio={cur} onClose={() => setStmt(false)} />}
       <PortfolioBar data={full} cur={cur} onPick={pick} onEdit={setPfEdit} />
+      {owners.length > 1 && <div className="pf-bar" role="group" aria-label="Pemilik"><span className="small muted pf-label">Pemilik:</span>
+        {['all', ...owners].map((o) => <span key={o} className={`chip pf-chip ${owner === o ? 'on' : ''}`}><button className="pf-pick" onClick={() => setOwnerPick(o)} aria-pressed={owner === o}>{o === 'all' ? 'Semua' : o}</button></span>)}</div>}
       <DemoBanner data={full} update={update} />
       {view === 'compact' ? (
         <div className="card w-sum clickable" role="button" tabIndex={0} title="Tap to see how net worth is calculated" onClick={() => setShowCalc(true)} onKeyDown={(e) => { if (e.key === 'Enter') setShowCalc(true); }}>
@@ -323,7 +332,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
             {g.list.map((a) => { const I = KIND_ICON[a.kind]; return (
               <div key={a.id} className="item" style={{ cursor: 'pointer' }} onClick={() => open(a)}>
                 <div className="ico"><I size={18} /></div>
-                <div className="grow"><div className="title">{a.name} <Ccy a={a} /></div>
+                <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
                   <div className="small muted">{a.assetClass && a.kind !== 'debt' ? ASSUMPTIONS[a.assetClass].label.split(' (')[0] : KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''}{a.interestRate ? ` · ${a.interestRate}%/yr` : ''}{a.tenorMonths ? ` · ${fmtTenor(a.tenorMonths)}` : ''}{a.maturity ? ` · ${maturityLabel(a.maturity)}` : ''}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}{a.synced ? ' · auto-synced' : ''}</div></div>
                 <div className={`amt ${a.kind === 'debt' ? 'neg' : ''}`}><Bal a={a} block /></div>
               </div>); })}
@@ -341,7 +350,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
               {list.map((a) => (
                 <div key={a.id} className="item" style={{ cursor: 'pointer' }} onClick={() => (a.synced ? go('connections') : setEdit(a))}>
                   <div className="ico"><I size={18} /></div>
-                  <div className="grow"><div className="title">{a.name} <Ccy a={a} /></div>
+                  <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
                     <div className="small muted">
                       {a.assetClass && k !== 'debt' ? ASSUMPTIONS[a.assetClass].label + ' · ' : ''}
                       {groupOf(a) !== 'Other' && groupOf(a) !== a.name ? `${groupOf(a)} · ` : ''}{showNo(a, reveal) ? <><AcctNo a={a} reveal={reveal} /> · </> : ''}{a.synced ? 'auto-synced · ' : ''}{a.interestRate ? `${a.interestRate}%/yr · ` : ''}{a.tenorMonths ? `${fmtTenor(a.tenorMonths)} · ` : ''}{a.maturity ? `${maturityLabel(a.maturity)} · ` : ''}{a.monthlyPayment ? `${money(a.monthlyPayment)}/mo · ` : ''}{a.updatedAt ? `updated ${fmtDate(a.updatedAt)}` : 'not updated yet'}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}
@@ -362,7 +371,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
       {groupEdit !== null && <GroupsModal data={full} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
-      {edit && <AccountModal settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} />}
+      {edit && <AccountModal settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
     </>
   );
 }
@@ -425,7 +434,7 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
   );
 }
 
-function AccountModal({ a, onClose, update, groups, settings, pfs, defaultPortfolio }: { a?: Account; onClose: () => void; update: ViewProps['update']; groups: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
+function AccountModal({ a, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
   const [x, setX] = useState<Account>(a ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
   const [balTouched, setBalTouched] = useState(false);
@@ -451,6 +460,9 @@ function AccountModal({ a, onClose, update, groups, settings, pfs, defaultPortfo
         </> : <Field label={x.kind === 'debt' ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
         <Field label="Bank / app (group)"><input className="input" list="acct-groups" value={x.group ?? ''} placeholder={guess ? `${guess} (auto)` : 'e.g. Mayapada'} onChange={(e) => set({ group: e.target.value || undefined })} />
           <datalist id="acct-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></Field>
+        <Field label="Pemilik rekening (owner)"><input className="input" list="acct-owners" autoComplete="off" value={x.owner ?? ''} placeholder="kosong = pemilik utama, mis. Anthony / Pasangan" onChange={(e) => set({ owner: e.target.value || undefined })} />
+          <datalist id="acct-owners">{owners.map((o) => <option key={o} value={o} />)}</datalist></Field>
+        <Field label="Kode SPT Tahunan"><SptCodeSelect account={x} onChange={(sptCode) => set({ sptCode })} /></Field>
         {pfs.length > 1 && <Field label="Portfolio"><select className="input" aria-label="Portfolio" value={portfolioOf(x)} onChange={(e) => set({ portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
         <Field label="Account number"><input className="input acct-no" inputMode="text" autoComplete="off" placeholder={x.ref && !x.accountNo ? `ends in ${x.ref.replace(/^···/, '')}: type the full number` : 'e.g. 2582289990'} value={x.accountNo ? fmtNo(x.accountNo) : ''}
           onChange={(e) => { const c = cleanNo(e.target.value); set({ accountNo: c || undefined, ref: c ? refOf(c) : x.accountNo ? undefined : x.ref }); }} />
@@ -470,7 +482,7 @@ function AccountModal({ a, onClose, update, groups, settings, pfs, defaultPortfo
       </div>
       <div className="row between mt">
         {a ? <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button> : <span />}
-        <button className="btn primary" disabled={!x.name} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = { ...withPortfolio(rest as Account, portfolioOf(x)), ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }; update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
+        <button className="btn primary" disabled={!x.name} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = { ...withPortfolio(rest as Account, portfolioOf(x)), ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }; update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
   );
@@ -507,7 +519,7 @@ function WealthTable({ data, by, reveal, onEdit, setAccountYear, setHoldingYear 
             <tr key={'g-' + g.name} className="group-row"><td colSpan={8}><b>{g.name}</b> <span className="small muted">· {g.list.length}{(g as any).native != null ? ` · ${fmtFx((g as any).native, (g as any).code)}` : ''}{(g as any).code !== 'USD' ? ` · ≈ ${usdOf(data.settings, g.total)}` : ''}</span></td><td className={`r ${g.total < 0 ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><b>{money(g.total)}</b></td><td className="hide-m" /></tr>,
             ...g.list.map((a) => (
             <tr key={a.id}>
-              <td><button className="linklike" onClick={() => onEdit(a)}>{a.name}</button>{a.synced && <span className="small muted"> · synced</span>}</td>
+              <td><button className="linklike" onClick={() => onEdit(a)}>{a.name}</button><OwnerTag a={a} />{a.synced && <span className="small muted"> · synced</span>}</td>
               <td className="small hide-m">{by === 'bank' ? <>{KIND_LABEL[a.kind]}{a.assetClass && a.kind !== 'debt' ? ` · ${ASSUMPTIONS[a.assetClass].label.split(' (')[0]}` : ''}</> : groupOf(a)}</td>
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}><AcctNo a={a} reveal={reveal} /></td>
               <td><Ccy a={a} /></td>

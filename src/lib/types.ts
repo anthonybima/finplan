@@ -34,6 +34,8 @@ export interface Account {
   ref?: string;    // masked label from the last 4 characters, e.g. "···9990"
   needsBalance?: boolean; // imported without a balance: enter it in the monthly update
   portfolio?: string; // portfolio id (Settings.portfolios); missing = 'main' (lib/portfolios.ts)
+  owner?: string;   // account holder, e.g. "Anthony", "Spouse"; missing = the main taxpayer (lib/portfolios.ts ownerOf). Never sent to Claude.
+  sptCode?: string; // SPT Tahunan asset / debt code override (lib/sptCodes.ts); missing = guessed from kind / class / name
 }
 
 export type Source = 'bitget' | 'bittime' | 'alpaca' | 'pluang' | 'stockbit' | 'tradingview' | 'manual';
@@ -124,6 +126,13 @@ export interface MonthlyReminder {
   notifiedMonth?: string;    // "YYYY-MM" a device notification was already shown
 }
 
+/** Taxpayer identity and dependents for the SPT Tahunan draft (lib/spt.ts). Personal identifiers: never sent to Claude (lib/aiContext.ts). */
+export interface Taxpayer {
+  name?: string; nik?: string; npwp?: string; address?: string;
+  status?: 'TK' | 'K' | 'HB' | 'PH' | 'MT'; // PTKP status
+  dependents?: { name: string; nik?: string; relation: string; job?: string }[];
+}
+
 export interface Settings {
   currency: string;
   locale: string;
@@ -150,6 +159,8 @@ export interface Settings {
   lastBackupAt?: string;
   monthlyUpdate?: MonthlyReminder;
   devicesNeedApproval?: boolean; // new devices wait until an allowed device approves them
+  taxpayer?: Taxpayer;
+  sptYearEnd?: Record<string, Record<string, number>>; // tax year → account id → rupiah value on 31 Dec (accounts keep no history, so you type it)
   keepDemo?: boolean;            // user chose to keep the sample data (hides the 'remove sample data' banner)
 }
 

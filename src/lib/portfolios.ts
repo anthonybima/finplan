@@ -16,10 +16,27 @@ export const accountsIn = (d: AppData, pid: string) => (pid === 'all' ? d.accoun
 
 /** Same data seen through one portfolio: its accounts, and the holdings of the app accounts in it. Feed it to any view. */
 export function portfolioData(d: AppData, pid: string): AppData {
-  if (pid === 'all') return d;
-  const accounts = accountsIn(d, pid), ids = new Set(accounts.map((a) => a.id));
-  return { ...d, accounts, holdings: d.holdings.filter((h) => ids.has(connId(h))) };
+  return pid === 'all' ? d : withAccounts(d, accountsIn(d, pid));
 }
+const withAccounts = (d: AppData, accounts: Account[]): AppData => {
+  const ids = new Set(accounts.map((a) => a.id));
+  return { ...d, accounts, holdings: d.holdings.filter((h) => ids.has(connId(h))) };
+};
+
+/** The main taxpayer's name (Settings → taxpayer, else "Your name"): owner of every account with no owner set. */
+export const mainOwner = (s: Settings) => s.taxpayer?.name?.trim() || s.name?.trim() || 'Saya';
+export const ownerOf = (a: Account, s: Settings) => a.owner?.trim() || mainOwner(s);
+const sameOwner = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Owners in use (main taxpayer first, then the names set on accounts). */
+export function ownerList(d: AppData): string[] {
+  const main = mainOwner(d.settings), seen = [main];
+  for (const a of d.accounts) { const o = ownerOf(a, d.settings); if (!seen.some((x) => sameOwner(x, o))) seen.push(o); }
+  return seen.sort((a, z) => (a === main ? -1 : z === main ? 1 : a.localeCompare(z)));
+}
+/** Accounts of one owner (or all when `owner` is empty / 'all'). */
+export const accountsOfOwner = (d: AppData, owner?: string) => (!owner || owner === 'all' ? d.accounts : d.accounts.filter((a) => sameOwner(ownerOf(a, d.settings), owner)));
+/** Same data seen through one owner (like portfolioData). */
+export const ownerData = (d: AppData, owner?: string): AppData => (!owner || owner === 'all' ? d : withAccounts(d, accountsOfOwner(d, owner)));
 
 /** Assets, debt, net worth and share of total net worth per portfolio (insurance is never counted). */
 export function portfolioTotals(d: AppData) {

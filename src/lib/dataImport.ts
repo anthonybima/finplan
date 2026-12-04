@@ -209,6 +209,7 @@ export interface AccountRow {
   accountNo?: string;    // full account number from the file (blank when the file only has the last 4)
   ref?: string;          // masked label: last 4 characters ("···9990")
   group?: string;        // bank / app / insurer, for grouping in Wealth
+  owner?: string;        // account holder from the file ("Nama pemilik" column); the main owner's accounts get it too
   needsBalance?: boolean; // the source had no balance: enter it later (monthly update)
   original?: string;     // the name as written in the file
   notes?: string[];      // why a row is unticked or needs attention
@@ -297,6 +298,7 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
     const original = cell(r, m.name);
     if (!original || /^(total|subtotal|jumlah|grand total|net worth|kekayaan bersih)$/i.test(original)) continue;
     const owner = cell(r, m.owner);
+    const holder = owner || mainOwner; // an account with no owner column value belongs to the file's main owner
     const notes: string[] = [];
     let include = true;
     // balance: the Balance column, else the last amount-looking cell (never an account number, ID or year)
@@ -331,7 +333,7 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
     out.push({
       key: uid(), include, name, original, kind: isDebt ? 'debt' : kind, assetClass: isDebt ? undefined : assetClass,
       balance: n == null ? 0 : Math.abs(n), currency: ccy, rate, payment: pay, opened: normYear(cell(r, m.opened)),
-      ...(isIns ? { insurance: true } : {}), ref, tenor: parseTenor(cell(r, m.tenor)) ?? tenorFromName(original), maturity: bond?.maturity, accountNo: no.length > 4 ? no : undefined, group, needsBalance: needsBalance || undefined, notes: notes.length ? notes : undefined, match: matchAccount(name, d.accounts, ref, group), _no: no,
+      ...(isIns ? { insurance: true } : {}), ref, tenor: parseTenor(cell(r, m.tenor)) ?? tenorFromName(original), maturity: bond?.maturity, accountNo: no.length > 4 ? no : undefined, group, owner: holder ? cleanAccountName(holder) : undefined, needsBalance: needsBalance || undefined, notes: notes.length ? notes : undefined, match: matchAccount(name, d.accounts, ref, group), _no: no,
     });
   }
   // the same account listed twice (same number, similar name) → keep the first
@@ -363,9 +365,10 @@ export function applyAccounts(d: AppData, rows: AccountRow[], portfolio?: string
     const bal = fx ? toIdr(d.settings, ccy, r.balance) : r.balance;
     const unknown = !!r.needsBalance && !r.balance;
     const ex = r.match !== 'new' ? accounts.find((a) => a.id === r.match && !a.synced) : undefined;
-    const extra = { ...(r.rate != null ? { interestRate: r.rate } : {}), ...(r.payment != null ? { monthlyPayment: r.payment } : {}), ...(r.opened ? { opened: r.opened } : {}), ...(r.ref ? { ref: r.ref } : {}), ...(r.accountNo ? { accountNo: r.accountNo } : {}), ...(r.tenor ? { tenorMonths: r.tenor } : {}), ...(r.maturity ? { maturity: r.maturity } : {}), ...(r.group ? { group: r.group } : {}), ...(fx ? { currency: ccy } : {}) };
+    const extra = { ...(r.rate != null ? { interestRate: r.rate } : {}), ...(r.payment != null ? { monthlyPayment: r.payment } : {}), ...(r.opened ? { opened: r.opened } : {}), ...(r.ref ? { ref: r.ref } : {}), ...(r.accountNo ? { accountNo: r.accountNo } : {}), ...(r.tenor ? { tenorMonths: r.tenor } : {}), ...(r.maturity ? { maturity: r.maturity } : {}), ...(r.group ? { group: r.group } : {}), ...(r.owner ? { owner: r.owner } : {}), ...(fx ? { currency: ccy } : {}) };
     if (ex) {
-      Object.assign(ex, { kind: r.kind, ...(r.assetClass ? { assetClass: r.assetClass } : {}), ...extra }, fx ? {} : { currency: undefined, fxBalance: undefined }, unknown ? {} : { balance: bal, updatedAt: t, needsBalance: undefined, ...(fx ? { fxBalance: r.balance } : {}) });
+      const { owner: newOwner, ...rest } = extra; // a matched account keeps the owner already set
+      Object.assign(ex, { kind: r.kind, ...(r.assetClass ? { assetClass: r.assetClass } : {}), ...rest, ...(newOwner && !ex.owner ? { owner: newOwner } : {}) }, fx ? {} : { currency: undefined, fxBalance: undefined }, unknown ? {} : { balance: bal, updatedAt: t, needsBalance: undefined, ...(fx ? { fxBalance: r.balance } : {}) });
       updated++; if (unknown && ex.needsBalance) needBalance.push(ex.id);
     } else {
       const id = uid();

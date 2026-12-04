@@ -9,6 +9,7 @@ import { PdfPasswordError, pdfText } from '../lib/pdfText';
 import { askVision, availableEngines, type Engines } from '../lib/smartScan';
 import { groupOf } from '../lib/institutions';
 import { cleanNo, refOf } from '../lib/accountNo';
+import { cleanAccountName } from '../lib/dataImport';
 import { toIdr } from '../lib/fx';
 import { money, today } from '../lib/format';
 import { uid } from '../lib/store';
@@ -105,6 +106,7 @@ export default function StatementImport({ data, update, onClose, portfolio = 'al
         } else if (i.upd && closeBal != null) {
           d = { ...d, accounts: d.accounts.map((a) => (a.id === id ? { ...a, balance: bal(closeBal), updatedAt: today(), needsBalance: undefined, ...(fx ? { fxBalance: closeBal } : {}) } : a)) };
         }
+        if (det.holder) { const owner = cleanAccountName(det.holder); d = { ...d, accounts: d.accounts.map((a) => (a.id === id && !a.owner ? { ...a, owner } : a)) }; } // new or matched account without an owner gets the statement's holder
         const txns: Txn[] = isValue(det) ? [] : i.rows.filter((x) => x.inc).map(({ r, cat }) => ({ id: uid(), date: r.date, amount: r.amount, type: r.direction === 'in' ? 'income' : 'expense', category: cat, account: id!, note: r.description, source: 'estatement' }));
         d = syncAccounts({ ...d, txns: [...txns, ...d.txns] });
       }
