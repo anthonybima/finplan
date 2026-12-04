@@ -11,6 +11,10 @@ import { ConnectorHelp } from '../components/YourData';
 import { Logo, ToastHost } from '../components/ui';
 import type { AppData } from '../lib/types';
 
+const IDLE_MIN = 60, IDLE_MSG = 'Signed out after 1 hour without activity. Sign in again.', K_ACTIVE = 'finplan.lastActive';
+const lastActive = () => Number(localStorage.getItem(K_ACTIVE)) || Date.now();
+const touch = () => { try { localStorage.setItem(K_ACTIVE, String(Date.now())); } catch { /* */ } };
+
 interface Live { sync: ServerSync; session: Session; initial: AppData | null }
 const Frame = ({ children }: { children: React.ReactNode }) => (
   <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
@@ -32,7 +36,9 @@ export default function ServerGate() {
   const liveRef = useRef(live); liveRef.current = live;
 
   const check = useCallback(() => { setWho(undefined); identify().then(setWho, (e) => { setNote(claude || !(e instanceof Srv.CloudAuthError) ? e.message : ''); setWho(null); }); }, [claude]);
-  useEffect(check, []);
+  useEffect(() => { // website: a session left idle for over an hour is ended before anything loads
+    if (!claude && Srv.session() && Date.now() - lastActive() > IDLE_MIN * 60_000) Srv.signOut().then(() => { setNote(IDLE_MSG); setWho(null); }); else check();
+  }, []);
 
   const leave = useCallback(async (msg = '', quiet = false) => {
     const a = liveRef.current;
@@ -41,7 +47,7 @@ export default function ServerGate() {
     if (!quiet && !claude) await Srv.signOut();
     setNote(msg); setWho(null);
   }, [claude]);
-  const authLost = useCallback(() => leave('Signed out of FinPlan Cloud. Sign in again.', true), [leave]);
+  const authLost = useCallback((msg: string) => leave(msg, true), [leave]);
 
   const enter = useCallback((session: Session, start: ServerData) => {
     setSecretNamespace(session.user.id, session.key);
@@ -71,7 +77,16 @@ export default function ServerGate() {
   };
 
   const lock = useCallback(() => leave('FinPlan is locked. Sign in to continue.'), [leave]);
-  useAutoLock(!!live && !claude, lock);
+  const idleOut = useCallback(() => leave(IDLE_MSG), [leave]); // leave() flushes the pending save first
+  useAutoLock(!!live && !claude, idleOut, IDLE_MIN);
+  useEffect(() => { // remember the last input (about every 30 s) so a reopened tab can tell it sat idle
+    if (!live || claude) return;
+    touch(); let at = Date.now();
+    const h = () => { if (Date.now() - at > 30_000) { at = Date.now(); touch(); } };
+    const ev = ['mousemove', 'keydown', 'touchstart', 'scroll', 'click'];
+    ev.forEach((e) => window.addEventListener(e, h, { passive: true }));
+    return () => ev.forEach((e) => window.removeEventListener(e, h));
+  }, [!!live, claude]);
   useEffect(() => { const h = () => { liveRef.current?.sync.flush(); }; window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h); }, []);
   useEffect(() => () => liveRef.current?.sync.stop(), []);
 

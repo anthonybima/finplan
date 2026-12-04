@@ -3,7 +3,7 @@ import { ShieldCheck, ShieldAlert, Shield } from 'lucide-react';
 import type { AppData } from '../lib/types';
 import { autoLockMinutes, KDF_ITER, loginHistory, type Session } from '../lib/auth';
 import { platform } from '../lib/net';
-import { serverMode } from '../lib/serverCloud';
+import { inClaude, serverMode } from '../lib/serverCloud';
 import { Card, ScoreRing, toast } from '../components/ui';
 
 type Check = { label: string; ok: boolean | null; detail: string; action?: { label: string; run: () => void } };
@@ -31,7 +31,7 @@ export default function SecurityCenter({ data, session, onPrivacy, onBackup }: {
     { label: 'Secure connection (HTTPS)', ok: secure, detail: secure ? (plat === 'web' ? 'Served over HTTPS' : 'Running as an installed app') : 'Host FinPlan on HTTPS only. Web crypto and installs require it' },
     { label: 'Content Security Policy', ok: plat !== 'web' ? true : cspMeta ? true : null, detail: plat !== 'web' ? 'App shell is sandboxed' : cspMeta ? 'Strict CSP active: only FinPlan code and approved APIs can run' : 'Use the web build (npm run build:web), which adds a strict CSP' },
     { label: 'Not embedded in another site', ok: !framed, detail: framed ? 'Running inside a frame (fine for previews; your hosted copy blocks framing)' : 'Clickjacking protection OK' },
-    { label: 'Auto-lock', ok: lock > 0 && lock <= 15, detail: lock ? `Locks after ${lock} min idle or in the background` : 'Disabled. Turn it on in Account below' },
+    server && !inClaude() ? { label: 'Auto sign-out', ok: true, detail: 'Signs out after 1 hour without activity' } : { label: 'Auto-lock', ok: lock > 0 && lock <= 15, detail: lock ? `Locks after ${lock} min idle or in the background` : 'Disabled. Turn it on in Account below' },
     { label: 'Storage protected from eviction', ok: plat !== 'web' || server ? true : persisted, detail: server ? 'Not needed: your data is on the server' : plat !== 'web' ? 'App storage' : persisted ? `Browser won't auto-delete your data${usage ? ' · ' + usage : ''}` : 'The browser may clear site data when disk is low',
       action: plat === 'web' && !server && !persisted ? { label: 'Protect storage', run: () => navigator.storage?.persist?.().then((v) => { setPersisted(v); toast(v ? 'Storage protected' : 'Browser declined. Install the app (PWA) or bookmark it to qualify'); }) } : undefined },
     { label: 'Recent encrypted backup', ok: lastBackup <= 30, detail: isFinite(lastBackup) ? `Last backup ${Math.floor(lastBackup)} day(s) ago` : server ? 'No backup of your own yet' : 'No backup yet. If this browser is wiped, data is gone', action: lastBackup > 30 ? { label: 'Back up now', run: onBackup } : undefined },

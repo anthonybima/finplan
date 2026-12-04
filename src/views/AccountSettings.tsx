@@ -28,8 +28,8 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
           <div className="form">
             {!server && <><Field label="Display name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { updateProfile(session.user.id, { name }); }} /></Field>
             <Field label="Email (label only)"><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => updateProfile(session.user.id, { email })} /></Field></>}
-            <Field label="Auto-lock when idle" full><select className="input" value={lockMin} onChange={(e) => { const m = Number(e.target.value); setLockMin(m); setAutoLock(m); toast('Auto-lock updated. It takes effect next sign-in'); }}>
-              {[[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour'], [0, 'Never (not recommended)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+            {server && !Srv.inClaude() ? <Field label="Auto sign-out" full><div className="small">Signs out after 1 hour without activity</div></Field> : <Field label="Auto-lock when idle" full><select className="input" value={lockMin} onChange={(e) => { const m = Number(e.target.value); setLockMin(m); setAutoLock(m); toast('Auto-lock updated. It takes effect next sign-in'); }}>
+              {[[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour'], [0, 'Never (not recommended)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>}
           </div>
           <div className="row mt">
             <button className="btn sm" onClick={() => setModal('password')}><KeyRound size={14} /> Change password</button>

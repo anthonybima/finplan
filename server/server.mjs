@@ -37,6 +37,7 @@ const MAX_BODY = 25 * 1024 * 1024;          // one request body / one stored cop
 const MAX_FILES = 40;                       // legacy copies per user
 const MAX_BYTES = 250 * 1024 * 1024;        // legacy copies per user
 const SESSION_DAYS = 30;
+const IDLE_MIN = Number(process.env.SESSION_IDLE_MIN) || 60; // write throttle = IDLE_MIN/60 (1 min by default); a session with no real activity (not background polling) for this long is signed out
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 96 * 1024 * 1024 };
 const PART = 200000;                        // max characters per MCP part (data_get serves 150000)
 
@@ -60,7 +61,7 @@ const COLLECTIONS = {
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS meta_kv (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, created TEXT NOT NULL, fails INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0, name TEXT);
-CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, exp INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, exp INTEGER NOT NULL, created INTEGER NOT NULL, last_used INTEGER);
 CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, name TEXT, redirect_uris TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_tokens (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, exp INTEGER NOT NULL, client TEXT);
 CREATE TABLE IF NOT EXISTS sync_files (id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT, app_properties TEXT, modified TEXT, size INTEGER, body TEXT);
@@ -81,6 +82,7 @@ const st = (sql) => { let s = stmts.get(sql); if (!s) stmts.set(sql, (s = db.pre
 const one = (sql, ...a) => st(sql).get(...a);
 const all = (sql, ...a) => st(sql).all(...a);
 const run = (sql, ...a) => st(sql).run(...a);
+if (!all('PRAGMA table_info(sessions)').some((c) => c.name === 'last_used')) db.exec(`ALTER TABLE sessions ADD COLUMN last_used INTEGER; UPDATE sessions SET last_used=${Date.now()}`); // older database
 const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 for (const [name, c] of Object.entries(COLLECTIONS)) {
   const cols = [...Object.keys(c.cols), 'rev', 'data'];
@@ -162,7 +164,7 @@ async function migrateJson() {
   tx(() => {
     for (const [email, u] of Object.entries(users)) run('INSERT OR IGNORE INTO users (id, email, salt, hash, created, fails, lock_until) VALUES (?,?,?,?,?,?,?)', u.id, email, u.salt, u.hash, u.created || new Date().toISOString(), u.fails || 0, u.lockUntil || 0);
     const ids = new Set(all('SELECT id FROM users').map((r) => r.id));
-    for (const [h, s] of Object.entries(sessions)) if (ids.has(s.uid)) run('INSERT OR IGNORE INTO sessions VALUES (?,?,?,?)', h, s.uid, s.exp, s.created || 0);
+    for (const [h, s] of Object.entries(sessions)) if (ids.has(s.uid)) run('INSERT OR IGNORE INTO sessions (token_hash, uid, exp, created, last_used) VALUES (?,?,?,?,?)', h, s.uid, s.exp, s.created || 0, Date.now());
     for (const [id, c] of Object.entries(oauth.clients)) run('INSERT OR IGNORE INTO oauth_clients VALUES (?,?,?,?)', id, c.name || null, JSON.stringify(c.redirect_uris || []), c.created || 0);
     for (const [h, t] of Object.entries(oauth.tokens)) if (ids.has(t.uid)) run('INSERT OR IGNORE INTO oauth_tokens VALUES (?,?,?,?,?)', h, t.uid, t.kind, t.exp, t.client || null);
     for (const f of files) if (ids.has(f.uid)) run('INSERT OR IGNORE INTO sync_files VALUES (?,?,?,?,?,?,?)', f.id, f.uid, f.name ?? null, JSON.stringify(f.appProperties || {}), f.modifiedTime || null, f.size ?? Buffer.byteLength(f.body), f.body);
@@ -183,7 +185,7 @@ const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
 
 function newSession(uid) {
   const token = crypto.randomBytes(32).toString('base64url');
-  run('INSERT INTO sessions VALUES (?,?,?,?)', sha(token), uid, Date.now() + SESSION_DAYS * 864e5, Date.now());
+  run('INSERT INTO sessions (token_hash, uid, exp, created, last_used) VALUES (?,?,?,?,?)', sha(token), uid, Date.now() + SESSION_DAYS * 864e5, Date.now(), Date.now());
   return token;
 }
 
@@ -233,11 +235,13 @@ async function json(req, limit = 64 * 1024) {
   try { return JSON.parse(await readBody(req, limit)); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'Bad JSON'); }
 }
 const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-function auth(req) {
+function auth(req, activity = true) { // activity=false: background polling must not keep the session alive
   const m = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(req.headers.authorization || '');
   const sid = m && sha(m[1]);
-  const s = sid && one('SELECT s.uid, s.exp, u.email FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
+  const s = sid && one('SELECT s.uid, s.exp, s.last_used, u.email FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
   if (!s || s.exp < Date.now()) throw new HttpError(401, 'Signed out. Sign in again.');
+  if (Date.now() - s.last_used > IDLE_MIN * 60e3) { run('DELETE FROM sessions WHERE token_hash=?', sid); throw new HttpError(401, 'Signed out after 1 hour without activity. Sign in again.'); }
+  if (activity && Date.now() - s.last_used > IDLE_MIN * 1e3) run('UPDATE sessions SET last_used=? WHERE token_hash=?', Date.now(), sid);
   if (s.exp - Date.now() < (SESSION_DAYS / 2) * 864e5) run('UPDATE sessions SET exp=? WHERE token_hash=?', Date.now() + SESSION_DAYS * 864e5, sid); // sliding
   return { uid: s.uid, email: s.email, sid };
 }
@@ -552,7 +556,7 @@ async function handle(req, res) {
     return send(res, 200, { token: newSession(who.uid), email });
   }
 
-  const me = auth(req);
+  const me = auth(req, !(m === 'GET' && p === '/api/data/rev'));
   if (m === 'POST' && p === '/api/logout') { run('DELETE FROM sessions WHERE token_hash=?', me.sid); return send(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, ...usage(me.uid) });
   if (m === 'POST' && p === '/api/password') {

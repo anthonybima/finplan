@@ -46,7 +46,7 @@ export async function call(path: string, init: RequestInit = {}, authed = true):
   try {
     r = await fetch(API + path, { ...init, credentials: 'omit', cache: 'no-store', headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(authed ? { Authorization: `Bearer ${s!.token}` } : {}), ...(init.headers || {}) } });
   } catch { throw new Error('Can’t reach FinPlan Cloud. Check your internet connection.'); }
-  if (r.status === 401 && authed) { setSession(null); throw new CloudAuthError('Signed out of FinPlan Cloud. Sign in again.'); }
+  if (r.status === 401 && authed) { setSession(null); throw new CloudAuthError((await r.json().catch(() => null))?.error || 'Signed out of FinPlan Cloud. Sign in again.'); }
   if (!r.ok) { let m = `FinPlan Cloud error ${r.status}`; try { m = (await r.json())?.error || m; } catch { /* */ } throw new Error(m); }
   return r;
 }

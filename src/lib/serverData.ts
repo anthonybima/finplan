@@ -78,7 +78,7 @@ export class ServerSync {
   private base: AppData | null; private rev: number;
   private pending: AppData | null | undefined; private busy: Promise<void> | null = null;
   private timer = 0; private fails = 0; private off: (() => void)[] = [];
-  constructor(start: ServerData, private onRemote: (d: AppData | null) => void, private onAuthLost: () => void) {
+  constructor(start: ServerData, private onRemote: (d: AppData | null) => void, private onAuthLost: (msg: string) => void) {
     this.base = start.data; this.rev = start.rev; active = this;
     setStatus({ kind: 'saved', at: Date.now() });
     const poll = () => { if (!document.hidden) this.pull(); };
@@ -108,7 +108,7 @@ export class ServerSync {
       setStatus({ kind: 'saved', at: Date.now() });
       if (others) setTimeout(this.pull, 0);
     } catch (e: any) {
-      if (e instanceof Srv.CloudAuthError) return this.onAuthLost();
+      if (e instanceof Srv.CloudAuthError) return this.onAuthLost(e.message);
       const offline = !navigator.onLine || /reach|ConnectorMissing/i.test(`${e?.name} ${e?.message}`);
       setStatus({ kind: offline ? 'offline' : 'error', msg: e?.message });
       this.timer = window.setTimeout(this.flush, Math.min(60_000, 2000 * 2 ** this.fails++));
@@ -121,7 +121,7 @@ export class ServerSync {
       const s = await loadServerData();
       if (this.pending !== undefined || s.rev === this.rev) return; // new edits arrived meanwhile: they save first
       this.base = s.data; this.rev = s.rev; this.onRemote(s.data);
-    } catch (e) { if (e instanceof Srv.CloudAuthError) this.onAuthLost(); }
+    } catch (e) { if (e instanceof Srv.CloudAuthError) this.onAuthLost(e.message); }
   };
   stop() { clearTimeout(this.timer); this.off.forEach((f) => f()); if (active === this) active = null; }
 }
