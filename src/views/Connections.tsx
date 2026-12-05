@@ -250,7 +250,7 @@ export default function Connections({ data, update, openImport }: ViewProps) {
             </ol>
             <div className="row">
               <input className="input" style={{ flex: 1 }} placeholder="http://127.0.0.1:53682/callback?code=…&state=…" value={pluangBack} onChange={(e) => setPluangBack(e.target.value)} />
-              <button className="btn sm primary" disabled={!!busy || !/code=/.test(pluangBack)} onClick={finishWeb}>Connect</button>
+              <button className="btn sm primary" disabled={!!busy || !/code=/.test(pluangBack)} onClick={finishWeb}>Finish sign-in</button>
               <button className="btn sm" onClick={() => setPluangUrl('')}>Cancel</button>
             </div>
           </div>}
