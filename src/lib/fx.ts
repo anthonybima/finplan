@@ -19,6 +19,7 @@ export const CURRENCIES: { code: string; label: string; symbol: string; dec: num
   { code: 'HKD', label: 'Hong Kong dollar', symbol: 'HK$', dec: 2, fallback: 2120 },
   { code: 'MYR', label: 'Malaysian ringgit', symbol: 'RM', dec: 2, fallback: 3750 },
   { code: 'SAR', label: 'Saudi riyal', symbol: 'SAR', dec: 2, fallback: 4400 },
+  { code: 'CHF', label: 'Swiss franc', symbol: 'CHF', dec: 2, fallback: 20600 },
 ];
 export const ccyInfo = (c?: string) => CURRENCIES.find((x) => x.code === (c || 'IDR').toUpperCase());
 export const isFx = (a: Pick<Account, 'currency'>) => !!a.currency && a.currency !== 'IDR';
@@ -86,6 +87,7 @@ export function detectCurrency(text: string): string | undefined {
   if (/\bEURO\b/.test(t)) return 'EUR';
   if (/\bRINGGIT\b/.test(t)) return 'MYR';
   if (/\bYUAN\b|\bRMB\b/.test(t)) return 'CNY';
+  if (/\bSWISS\b|\bFRANC\b|\bFRANKEN\b/.test(t)) return 'CHF';
   return undefined;
 }
 
