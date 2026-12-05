@@ -5,7 +5,10 @@ import { Plus, Trash2, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark
 import type { ViewProps } from '../App';
 import type { Account, AccountKind, AssetClass, Holding } from '../lib/types';
 import { balances, isLiquid } from '../lib/analytics';
-import { ASSUMPTIONS } from '../lib/risk';
+import { ASSUMPTIONS, classOf, netOfTax } from '../lib/risk';
+
+/** " (net 3.2% after 20% tax)" for time deposits: Indonesian final tax on deposit interest. */
+const netNote = (a: Account) => classOf(a) === 'deposit' && a.interestRate ? ` (net ${+netOfTax(a.interestRate).toFixed(2)}% after 20% tax)` : '';
 import { fmtDate, money, today } from '../lib/format';
 import { uid } from '../lib/store';
 import { Card, Field, Modal, MoneyInput, Seg, Stat, toast } from '../components/ui';
@@ -333,7 +336,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
               <div key={a.id} className="item" style={{ cursor: 'pointer' }} onClick={() => open(a)}>
                 <div className="ico"><I size={18} /></div>
                 <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
-                  <div className="small muted">{a.assetClass && a.kind !== 'debt' ? ASSUMPTIONS[a.assetClass].label.split(' (')[0] : KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''}{a.interestRate ? ` · ${a.interestRate}%/yr` : ''}{a.tenorMonths ? ` · ${fmtTenor(a.tenorMonths)}` : ''}{a.maturity ? ` · ${maturityLabel(a.maturity)}` : ''}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}{a.synced ? ' · auto-synced' : ''}</div></div>
+                  <div className="small muted">{a.assetClass && a.kind !== 'debt' ? ASSUMPTIONS[a.assetClass].label.split(' (')[0] : KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''}{a.interestRate ? ` · ${a.interestRate}%/yr${netNote(a)}` : ''}{a.tenorMonths ? ` · ${fmtTenor(a.tenorMonths)}` : ''}{a.maturity ? ` · ${maturityLabel(a.maturity)}` : ''}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}{a.synced ? ' · auto-synced' : ''}</div></div>
                 <div className={`amt ${a.kind === 'debt' ? 'neg' : ''}`}><Bal a={a} block /></div>
               </div>); })}
           </Card>
@@ -353,7 +356,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
                   <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
                     <div className="small muted">
                       {a.assetClass && k !== 'debt' ? ASSUMPTIONS[a.assetClass].label + ' · ' : ''}
-                      {groupOf(a) !== 'Other' && groupOf(a) !== a.name ? `${groupOf(a)} · ` : ''}{showNo(a, reveal) ? <><AcctNo a={a} reveal={reveal} /> · </> : ''}{a.synced ? 'auto-synced · ' : ''}{a.interestRate ? `${a.interestRate}%/yr · ` : ''}{a.tenorMonths ? `${fmtTenor(a.tenorMonths)} · ` : ''}{a.maturity ? `${maturityLabel(a.maturity)} · ` : ''}{a.monthlyPayment ? `${money(a.monthlyPayment)}/mo · ` : ''}{a.updatedAt ? `updated ${fmtDate(a.updatedAt)}` : 'not updated yet'}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}
+                      {groupOf(a) !== 'Other' && groupOf(a) !== a.name ? `${groupOf(a)} · ` : ''}{showNo(a, reveal) ? <><AcctNo a={a} reveal={reveal} /> · </> : ''}{a.synced ? 'auto-synced · ' : ''}{a.interestRate ? `${a.interestRate}%/yr${netNote(a)} · ` : ''}{a.tenorMonths ? `${fmtTenor(a.tenorMonths)} · ` : ''}{a.maturity ? `${maturityLabel(a.maturity)} · ` : ''}{a.monthlyPayment ? `${money(a.monthlyPayment)}/mo · ` : ''}{a.updatedAt ? `updated ${fmtDate(a.updatedAt)}` : 'not updated yet'}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}
                     </div></div>
                   <div className={`amt ${k === 'debt' ? 'neg' : ''}`}><Bal a={a} block /></div>
                 </div>

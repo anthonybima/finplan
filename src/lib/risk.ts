@@ -5,7 +5,7 @@ import { monthsBetween, today } from './format';
 /** Long-run annual assumptions (Indonesia context, IDR). Editable starting points, not forecasts. */
 export const ASSUMPTIONS: Record<AssetClass, { label: string; ret: number; vol: number; crash: number }> = {
   cash:       { label: 'Cash / savings',       ret: 0.01,  vol: 0.00, crash: 0.00 },
-  deposit:    { label: 'Time deposit / RDPU',  ret: 0.045, vol: 0.01, crash: 0.00 },
+  deposit:    { label: 'Time deposit / RDPU',  ret: 0.036, vol: 0.01, crash: 0.00 }, // ~4.5% gross − 20% PPh final
   bond:       { label: 'Bonds (SBN / ORI / SR)', ret: 0.065, vol: 0.05, crash: -0.08 },
   mutualfund: { label: 'Mixed mutual fund',    ret: 0.075, vol: 0.12, crash: -0.25 },
   stock:      { label: 'Stocks (IHSG / global)', ret: 0.10,  vol: 0.20, crash: -0.40 },
@@ -14,6 +14,13 @@ export const ASSUMPTIONS: Record<AssetClass, { label: string; ret: number; vol: 
   crypto:     { label: 'Crypto',               ret: 0.15,  vol: 0.70, crash: -0.70 },
 };
 const CLASSES = Object.keys(ASSUMPTIONS) as AssetClass[];
+
+/** Indonesian final tax on deposit / savings interest (PPh final Pasal 4(2), 20%). */
+export const DEPOSIT_TAX = 0.2;
+export const netOfTax = (grossPct: number) => grossPct * (1 - DEPOSIT_TAX);
+/** Expected annual return of one account: a time deposit with its own rate earns that rate after 20% tax; else the class assumption. */
+export const accountReturn = (a: Account, c = classOf(a)) =>
+  c === 'deposit' && a.interestRate != null ? netOfTax(a.interestRate) / 100 : c ? ASSUMPTIONS[c].ret : 0;
 
 // Simplified correlation groups
 function corr(a: AssetClass, b: AssetClass) {
@@ -32,16 +39,16 @@ export function classOf(a: Account): AssetClass | null {
 }
 
 export function allocation(accounts: Account[]) {
-  const m = new Map<AssetClass, number>();
-  for (const a of accounts) { const c = classOf(a); if (c && a.balance > 0) m.set(c, (m.get(c) || 0) + a.balance); }
+  const m = new Map<AssetClass, number>(), earn = new Map<AssetClass, number>();
+  for (const a of accounts) { const c = classOf(a); if (c && a.balance > 0) { m.set(c, (m.get(c) || 0) + a.balance); earn.set(c, (earn.get(c) || 0) + a.balance * accountReturn(a, c)); } }
   const total = [...m.values()].reduce((s, v) => s + v, 0);
-  return { total, rows: CLASSES.filter((c) => m.get(c)).map((c) => ({ cls: c, label: ASSUMPTIONS[c].label, value: m.get(c)!, weight: total ? m.get(c)! / total : 0 })) };
+  return { total, rows: CLASSES.filter((c) => m.get(c)).map((c) => ({ cls: c, label: ASSUMPTIONS[c].label, value: m.get(c)!, weight: total ? m.get(c)! / total : 0, ret: earn.get(c)! / m.get(c)! })) };
 }
 
 export function portfolioStats(accounts: Account[]) {
   const { total, rows } = allocation(accounts);
   let mu = 0, v = 0;
-  for (const a of rows) mu += a.weight * ASSUMPTIONS[a.cls].ret;
+  for (const a of rows) mu += a.weight * a.ret;
   for (const a of rows) for (const b of rows)
     v += a.weight * b.weight * ASSUMPTIONS[a.cls].vol * ASSUMPTIONS[b.cls].vol * corr(a.cls, b.cls);
   const sigma = Math.sqrt(v);
@@ -51,7 +58,7 @@ export function portfolioStats(accounts: Account[]) {
   const cvar95 = Math.max(0, -(mu - sigma * (Math.exp(-(1.645 ** 2) / 2) / Math.sqrt(2 * Math.PI)) / 0.05)) * total;
   const crashLoss = -rows.reduce((s, a) => s + a.value * ASSUMPTIONS[a.cls].crash, 0);
   const hhi = rows.reduce((s, a) => s + a.weight ** 2, 0);
-  const largest = rows.reduce((m, a) => (a.weight > m.weight ? a : m), { cls: 'cash' as AssetClass, label: '-', value: 0, weight: 0 });
+  const largest = rows.reduce((m, a) => (a.weight > m.weight ? a : m), { cls: 'cash' as AssetClass, label: '-', value: 0, weight: 0, ret: 0 });
   const sharpe = sigma > 0 ? (mu - 0.045) / sigma : 0;
   return { total, rows, mu, sigma, var95, var99, cvar95, crashLoss, hhi, largest, sharpe };
 }
