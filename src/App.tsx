@@ -13,6 +13,7 @@ import type { AppData } from './lib/types';
 import { Logo, ToastHost, toast } from './components/ui';
 import { replaceSource } from './lib/holdings';
 import { pluangConnectorAvailable, syncPluangConnector } from './lib/pluangConnector';
+import { syncPluangInto } from './lib/pluangMcp';
 import { MonthlyBanner, MonthlyUpdateModal } from './components/MonthlyUpdate';
 import SmartScan from './components/SmartScan';
 import ImportData from './components/ImportData';
@@ -118,6 +119,22 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         update((d) => ({ ...d, settings: { ...d.settings, connections: { ...d.settings.connections, pluang: { ...d.settings.connections.pluang, status: 'error', message: e?.message || String(e) } } } }));
       }
     })();
+  }, [hasData]);
+
+  // Back from Pluang's sign-in (the FinPlan server redirects to /?pluang=connected or /?pluang=error&reason=…): toast, sync, clean the URL.
+  const pluangBack = useRef(false);
+  useEffect(() => {
+    if (!hasData || pluangBack.current) return;
+    const q = new URLSearchParams(location.search), r = q.get('pluang'), reason = q.get('reason');
+    if (!r) return;
+    pluangBack.current = true;
+    ['pluang', 'reason'].forEach((k) => q.delete(k));
+    history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + location.hash);
+    if (r === 'error') return toast(`Pluang sign-in failed${reason ? `: ${reason}` : ''}`);
+    toast('Pluang connected');
+    syncPluangInto(update, data!.settings.usdIdr)
+      .then((x) => toast(`Pluang synced: ${x.summary.positions} positions`))
+      .catch((e: any) => toast(e?.message || 'Pluang sync failed'));
   }, [hasData]);
 
   // Clock for reminders: re-evaluated every minute and when the app comes back to the foreground.

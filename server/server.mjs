@@ -16,6 +16,8 @@
  *   DELETE /api/data                          (Bearer) → {rev}     (wipe everything)
  *   GET  /api/data/export                     (Bearer) → AppData JSON download
  *   GET|POST /api/files, GET|PUT|DELETE /api/files/:id   (Bearer) legacy encrypted copies
+ *   GET  /api/pluang/status, POST /api/pluang/{connect,call,disconnect}, GET /api/pluang/callback   (Bearer; callback: state)
+ *                                             read-only bridge to Pluang's official MCP server (tokens encrypted at rest)
  *   GET  /api/health
  *   /mcp + /oauth/* + /.well-known/*          Claude connector (OAuth 2.1 + MCP)
  *
@@ -77,6 +79,8 @@ CREATE TABLE IF NOT EXISTS snapshots (uid TEXT NOT NULL, id TEXT NOT NULL, date 
 CREATE TABLE IF NOT EXISTS policies (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, insurer TEXT, type TEXT, coverage REAL, premium REAL, currency TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
 CREATE TABLE IF NOT EXISTS allocations (uid TEXT NOT NULL, id TEXT NOT NULL, date TEXT, amount REAL, status TEXT, txn TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
 CREATE TABLE IF NOT EXISTS devices (uid TEXT NOT NULL, id TEXT NOT NULL, name TEXT, status TEXT, last_seen TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY (uid, id));
+CREATE TABLE IF NOT EXISTS pluang_auth (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, client_id TEXT, client_secret TEXT, redirect_uri TEXT, access_token TEXT, refresh_token TEXT, expires_at INTEGER, scope TEXT, pending_state TEXT, pending_verifier TEXT, pending_at INTEGER, created_at INTEGER);
+CREATE INDEX IF NOT EXISTS pluang_state ON pluang_auth(pending_state);
 CREATE TABLE IF NOT EXISTS audit (at TEXT NOT NULL, uid TEXT, event TEXT NOT NULL, detail TEXT);`);
 
 const stmts = new Map(); // sql → prepared statement
@@ -133,6 +137,7 @@ function applyData(uid, b, wipe = false) {
     const cur = one('SELECT rev, settings FROM user_data WHERE uid=?', uid);
     const rev = cur.rev + 1;
     if (counts.replace) for (const c of Object.values(COLLECTIONS)) c.clear.run(uid);
+    if (wipe) run('DELETE FROM pluang_auth WHERE user_id=?', uid); // wiping everything also drops the Pluang sign-in
     for (const [name, o] of Object.entries(ops)) {
       const c = COLLECTIONS[name];
       for (const id of o.del || []) c.del.run(uid, id);
@@ -528,6 +533,207 @@ async function handleMcp(req, res) {
   res.writeHead(200, headers); res.end(JSON.stringify(out));
 }
 
+/* ------------------------------------------------------------------ Pluang bridge (read-only, per FinPlan user) */
+// The website cannot do Pluang's OAuth redirect / CORS itself, so the server is the OAuth client of https://mcp.pluang.com:
+// it registers FinPlan (RFC 7591), sends the user to Pluang's own login page (PKCE S256), keeps the tokens encrypted
+// (AES-256-GCM, key = FINPLAN_SECRET_KEY or DATA_DIR/secret.key) and relays ONLY an allow-list of read-only MCP tools.
+// Scopes are exactly "market:read portfolio:read": no trade:write is ever requested, and no order tool is ever relayed.
+const PL_ISSUER = (process.env.PLUANG_ISSUER || 'https://mcp.pluang.com').replace(/\/$/, '');
+const PL_MCP = process.env.PLUANG_MCP_URL || 'https://mcp.pluang.com/mcp';
+const PL_SCOPE = 'market:read portfolio:read';
+const PL_TOOLS = new Set(['generate_new_session_id', 'portfolio_get_holdings', 'portfolio_get_wallet_balance', 'portfolio_get_buying_power', 'portfolio_get_transaction_history', 'search_assets',
+  'us_stocks_get_price', 'us_stocks_get_ohlc', 'crypto_get_price', 'crypto_get_ohlc', 'indo_stocks_get_price', 'indo_stocks_get_ohlc']);
+const PL_SEALED = ['client_secret', 'access_token', 'refresh_token', 'pending_verifier']; // encrypted columns
+const PL_STATE_TTL = 10 * 60e3, PL_CHAT_TTL = 3600e3, PL_MCP_TTL = 5 * 60e3;
+class PluangAuthError extends Error { constructor(msg, fatal = false) { super(msg); this.fatal = fatal; } } // Pluang says: sign in again (fatal = refreshing will not help)
+
+let keyP;
+const secretKey = () => keyP ??= (async () => {
+  const e = process.env.FINPLAN_SECRET_KEY;
+  if (e) return /^[a-f0-9]{64}$/i.test(e) ? Buffer.from(e, 'hex') : crypto.createHash('sha256').update(e).digest();
+  const f = path.join(DATA, 'secret.key');
+  await fs.writeFile(f, crypto.randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }).catch(() => {}); // already there: keep it
+  const k = Buffer.from((await fs.readFile(f, 'utf8')).trim(), 'hex');
+  if (k.length !== 32) throw new Error(`${f} must hold 32 bytes as hex`);
+  return k;
+})();
+const seal = async (v) => {
+  if (v == null) return null;
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', await secretKey(), iv), ct = Buffer.concat([c.update(String(v), 'utf8'), c.final()]);
+  return 'v1.' + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64url');
+};
+const unseal = async (v) => {
+  if (v == null) return null;
+  const b = Buffer.from(String(v).slice(3), 'base64url'), d = crypto.createDecipheriv('aes-256-gcm', await secretKey(), b.subarray(0, 12));
+  d.setAuthTag(b.subarray(12, 28));
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+};
+/** Upserts the given columns of the user's row (encrypting the sealed ones). */
+async function plSave(uid, patch) {
+  const cols = Object.keys(patch), vals = await Promise.all(cols.map((c) => (PL_SEALED.includes(c) ? seal(patch[c]) : patch[c] ?? null)));
+  run(`INSERT INTO pluang_auth (user_id, created_at, ${cols}) VALUES (?,?,${cols.map(() => '?')}) ON CONFLICT(user_id) DO UPDATE SET ${cols.map((c) => `${c}=excluded.${c}`)}`, uid, Date.now(), ...vals);
+}
+async function plRow(uid) {
+  const r = one('SELECT * FROM pluang_auth WHERE user_id=?', uid); if (!r) return null;
+  const o = { ...r }; for (const c of PL_SEALED) o[c] = await unseal(r[c]); return o;
+}
+const NO_TOKENS = { access_token: null, refresh_token: null, expires_at: null, scope: null };
+const plConnected = (uid) => { const r = one('SELECT access_token, refresh_token FROM pluang_auth WHERE user_id=?', uid); return !!(r?.access_token || r?.refresh_token); };
+async function plFetch(url, init = {}) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(20000), ...init }), text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, j, text, headers: r.headers };
+}
+const plForm = (o) => ({ method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams(Object.entries(o).filter(([, v]) => v != null)) });
+
+let plMeta = null;
+/** OAuth endpoints of Pluang: protected-resource metadata → authorization-server metadata → well-known paths. Cached 1 h. */
+async function plDiscover() {
+  if (plMeta && plMeta.at > Date.now() - 3600e3) return plMeta;
+  const u = new URL(PL_MCP); let issuer = PL_ISSUER;
+  for (const w of [`${u.origin}/.well-known/oauth-protected-resource${u.pathname.replace(/\/$/, '')}`, `${u.origin}/.well-known/oauth-protected-resource`]) {
+    try { const r = await plFetch(w); const a = r.status < 400 && r.j?.authorization_servers?.[0]; if (a) { issuer = String(a).replace(/\/$/, ''); break; } } catch { /* next */ }
+  }
+  let m = {};
+  try { const r = await plFetch(`${issuer}/.well-known/oauth-authorization-server`); if (r.status < 400 && r.j?.token_endpoint) m = r.j; } catch { /* published defaults */ }
+  return plMeta = { at: Date.now(), authorization_endpoint: m.authorization_endpoint || `${issuer}/authorize`, token_endpoint: m.token_endpoint || `${issuer}/token`,
+    registration_endpoint: m.registration_endpoint || `${issuer}/register`, revocation_endpoint: m.revocation_endpoint || `${issuer}/revoke` };
+}
+const plReason = (r) => String(r?.j?.error_description || r?.j?.error || `HTTP ${r?.status}`).slice(0, 120);
+
+/** Registers FinPlan at Pluang (once per redirect URI), then returns the authorization URL for this user. */
+async function plConnect(uid, origin) {
+  const meta = await plDiscover(), redirect = `${origin}/api/pluang/callback`;
+  let row = await plRow(uid);
+  if (!row?.client_id || row.redirect_uri !== redirect) {
+    // Public client first; if Pluang refuses it, register a confidential one (client_secret_post), as the desktop app does.
+    const reg = (auth) => plFetch(meta.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ client_name: 'FinPlan (personal, read-only)', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: auth, scope: PL_SCOPE }) });
+    let r = await reg('none');
+    if (r.status >= 400 || !r.j?.client_id) r = await reg('client_secret_post');
+    if (r.status >= 400 || !r.j?.client_id) throw new HttpError(502, `Pluang client registration failed: ${plReason(r)}`);
+    await plSave(uid, { client_id: r.j.client_id, client_secret: r.j.client_secret || null, redirect_uri: redirect, ...NO_TOKENS });
+    row = { client_id: r.j.client_id };
+  }
+  const verifier = b64url(crypto.randomBytes(48)), state = b64url(crypto.randomBytes(24));
+  await plSave(uid, { pending_state: sha(state), pending_verifier: verifier, pending_at: Date.now() });
+  const u = new URL(meta.authorization_endpoint);
+  for (const [k, v] of Object.entries({ response_type: 'code', client_id: row.client_id, redirect_uri: redirect, scope: PL_SCOPE, state, code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', resource: PL_MCP })) u.searchParams.set(k, v);
+  return { url: u.toString() };
+}
+
+/** Token endpoint call (code exchange or refresh) with this user's client; stores the result. 400/401 = sign in again. */
+async function plToken(uid, row, grant) {
+  const r = await plFetch((await plDiscover()).token_endpoint, plForm({ ...grant, client_id: row.client_id, client_secret: row.client_secret, resource: PL_MCP }));
+  if (r.status === 400 || r.status === 401) throw new PluangAuthError(plReason(r), true);
+  if (r.status >= 400 || !r.j?.access_token) throw new HttpError(502, `Pluang sign-in: ${plReason(r)}`);
+  await plSave(uid, { access_token: r.j.access_token, refresh_token: r.j.refresh_token || row.refresh_token, expires_at: Date.now() + (r.j.expires_in || 3600) * 1000, scope: r.j.scope || PL_SCOPE });
+}
+async function plCallback(res, q, ip) {
+  const back = (reason) => { res.writeHead(302, { Location: reason ? `/?pluang=error&reason=${encodeURIComponent(String(reason).slice(0, 120))}` : '/?pluang=connected', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(); };
+  if (limited(`plcb:${ip}`, 30, 10 * 60e3)) return back('Too many attempts');
+  const state = q.get('state'), r = state && one('SELECT user_id, pending_at FROM pluang_auth WHERE pending_state=?', sha(state));
+  if (!r || r.pending_at < Date.now() - PL_STATE_TTL) return back('Sign-in expired. Try again.');
+  const row = await plRow(r.user_id);
+  await plSave(r.user_id, { pending_state: null, pending_verifier: null, pending_at: null }); // single use
+  if (q.get('error') || !q.get('code')) return back(q.get('error_description') || q.get('error') || 'Pluang sign-in was cancelled');
+  try { await plToken(r.user_id, row, { grant_type: 'authorization_code', code: q.get('code'), redirect_uri: row.redirect_uri, code_verifier: row.pending_verifier }); }
+  catch (e) { return back(e.message); }
+  audit(r.user_id, 'pluang.connect', {});
+  return back();
+}
+
+const plRefreshing = new Map(); // uid → in-flight refresh (refresh tokens rotate: never refresh twice at once)
+/** A usable access token; refreshes when it expires within 60 s (or `force`). */
+async function plAccess(uid, force) {
+  const row = await plRow(uid);
+  if (!row?.access_token && !row?.refresh_token) throw new PluangAuthError('Pluang is not connected', true);
+  if (!force && row.access_token && (row.expires_at || 0) > Date.now() + 60e3) return row.access_token;
+  if (!row.refresh_token) throw new PluangAuthError('Pluang session expired', true);
+  let p = plRefreshing.get(uid);
+  if (!p) plRefreshing.set(uid, p = plToken(uid, row, { grant_type: 'refresh_token', refresh_token: row.refresh_token }).finally(() => plRefreshing.delete(uid)));
+  await p;
+  return (await plRow(uid)).access_token;
+}
+
+/* ---- MCP client (Streamable HTTP, JSON-RPC) */
+const plSess = new Map(); // uid → {tok, sid, proto, at}: the MCP session, reused for a few minutes
+const plChat = new Map(); // uid → {id, at}: Pluang chat_session_id, reused for an hour
+let plId = 0;
+function plParse(text, id) { // application/json or text/event-stream
+  const t = text.trim();
+  if (t.startsWith('{') || t.startsWith('[')) return JSON.parse(t);
+  for (const ev of t.split(/\n\n+/).reverse()) { try { const j = JSON.parse(ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n')); if (j.id === id || j.result || j.error) return j; } catch { /* skip */ } }
+  throw new HttpError(502, 'Unexpected Pluang MCP response');
+}
+async function plPost(token, s, msg) {
+  const r = await plFetch(PL_MCP, { method: 'POST', body: JSON.stringify(msg), signal: AbortSignal.timeout(30000), headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, ...(s.sid ? { 'Mcp-Session-Id': s.sid, 'MCP-Protocol-Version': s.proto } : {}) } });
+  if (r.status === 401) throw new PluangAuthError('Pluang rejected the access token');
+  if (r.status >= 400) throw Object.assign(new HttpError(502, `Pluang MCP HTTP ${r.status}`), { stale: r.status === 404 });
+  s.sid = r.headers.get('mcp-session-id') || s.sid;
+  return msg.id === undefined ? null : plParse(r.text, msg.id);
+}
+async function plTool(uid, token, tool, args) {
+  const tok = sha(token);
+  const open = async () => {
+    const s = { tok, sid: null, proto: '2025-06-18', at: Date.now() }; plSess.set(uid, s);
+    const j = await plPost(token, s, { jsonrpc: '2.0', id: ++plId, method: 'initialize', params: { protocolVersion: s.proto, capabilities: {}, clientInfo: { name: 'FinPlan', version: '1.0' } } });
+    if (j.result?.protocolVersion) s.proto = j.result.protocolVersion;
+    await plPost(token, s, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    return s;
+  };
+  const rpc = async (name, a, again = true) => {
+    let s = plSess.get(uid); if (!s || s.tok !== tok || Date.now() - s.at > PL_MCP_TTL) s = await open();
+    let j; try { j = await plPost(token, s, { jsonrpc: '2.0', id: ++plId, method: 'tools/call', params: { name, arguments: a } }); }
+    catch (e) { if (e.stale && again) { plSess.delete(uid); return rpc(name, a, false); } throw e; }
+    if (j.error) throw new HttpError(502, `Pluang ${name}: ${String(j.error.message).slice(0, 200)}`);
+    const out = j.result, txt = out?.content?.find((c) => c.type === 'text')?.text;
+    if (out?.isError) throw new HttpError(502, `Pluang ${name}: ${String(txt || 'error').slice(0, 200)}`);
+    if (out?.structuredContent) return out.structuredContent;
+    try { return txt ? JSON.parse(txt) : out; } catch { return { text: txt }; }
+  };
+  const user_query = String(args.user_query || 'FinPlan portfolio sync (read-only)').slice(0, 200);
+  if (tool === 'generate_new_session_id') return rpc(tool, { user_query });
+  let chat = args.chat_session_id || (plChat.get(uid)?.at > Date.now() - PL_CHAT_TTL ? plChat.get(uid).id : null);
+  if (!chat) {
+    const g = await rpc('generate_new_session_id', { user_query });
+    chat = g?.data?.chatSessionId || g?.chatSessionId || crypto.randomUUID(); plChat.set(uid, { id: chat, at: Date.now() });
+  }
+  return rpc(tool, { ...args, user_query, chat_session_id: chat });
+}
+/** One allow-listed read-only Pluang tool for this user. Refreshes the token once on a 401; when that fails the user is disconnected → {error:'reauth'}. */
+async function plCall(uid, tool, args) {
+  if (typeof tool !== 'string' || !PL_TOOLS.has(tool)) throw new HttpError(403, 'This Pluang tool is not allowed (FinPlan is read-only)');
+  if (!isObj(args ?? {})) throw new HttpError(400, 'args must be an object');
+  for (const force of [false, true]) {
+    try { return await plTool(uid, await plAccess(uid, force), tool, args || {}); }
+    catch (e) {
+      if (!(e instanceof PluangAuthError)) throw e;
+      if (!force && !e.fatal) continue;
+      await plSave(uid, NO_TOKENS); plSess.delete(uid); plChat.delete(uid);
+      return { error: 'reauth' };
+    }
+  }
+}
+async function plDisconnect(uid) {
+  const row = await plRow(uid);
+  const token = row?.refresh_token || row?.access_token;
+  if (token) { try { const m = await plDiscover(); await plFetch(m.revocation_endpoint, plForm({ token, client_id: row.client_id, client_secret: row.client_secret })); } catch { /* best effort */ } }
+  run('DELETE FROM pluang_auth WHERE user_id=?', uid); plSess.delete(uid); plChat.delete(uid);
+  audit(uid, 'pluang.disconnect', {});
+}
+async function handlePluang(req, res, p, m, me) {
+  if (limited(`pl:${me.uid}`, 120, 60e3)) throw new HttpError(429, 'Too many Pluang requests. Wait a minute.');
+  if (m === 'GET' && p === '/api/pluang/status') {
+    const r = one('SELECT scope, expires_at FROM pluang_auth WHERE user_id=?', me.uid), connected = plConnected(me.uid);
+    return send(res, 200, { connected, scope: connected ? r.scope : null, expiresAt: connected ? r.expires_at : null });
+  }
+  if (m === 'POST' && p === '/api/pluang/connect') { if (limited(`plc:${me.uid}`, 10, 10 * 60e3)) throw new HttpError(429, 'Too many sign-in attempts'); return send(res, 200, await plConnect(me.uid, originOf(req))); }
+  if (m === 'POST' && p === '/api/pluang/call') { const b = await json(req); return send(res, 200, await plCall(me.uid, b.tool, b.args)); }
+  if (m === 'POST' && p === '/api/pluang/disconnect') { await plDisconnect(me.uid); return send(res, 200, { ok: true }); }
+  throw new HttpError(404, 'Not found');
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname; const m = req.method;
@@ -558,7 +764,10 @@ async function handle(req, res) {
     return send(res, 200, { token: newSession(who.uid), email });
   }
 
+  if (m === 'GET' && p === '/api/pluang/callback') return plCallback(res, url.searchParams, ip); // browser redirect from Pluang: no Bearer, validated by state
+
   const me = auth(req, !(m === 'GET' && p === '/api/data/rev'));
+  if (p.startsWith('/api/pluang/')) return handlePluang(req, res, p, m, me);
   if (m === 'POST' && p === '/api/logout') { run('DELETE FROM sessions WHERE token_hash=?', me.sid); return send(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, ...usage(me.uid) });
   if (m === 'POST' && p === '/api/password') {

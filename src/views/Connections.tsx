@@ -11,7 +11,8 @@ import { stockbitUrl } from '../lib/marketCatalog';
 import SmartScan from '../components/SmartScan';
 import { normYear } from '../lib/wealthYears';
 import { pluangConnectorAvailable, syncPluangConnector } from '../lib/pluangConnector';
-import { connectPluang, disconnectPluang, pluangMcpConnected, pluangMcpSupported, syncPluangMcp } from '../lib/pluangMcp';
+import { connectPluang, disconnectPluang, pluangMcpConnected, pluangMcpSupported, syncPluangInto } from '../lib/pluangMcp';
+import { serverAvailable } from '../lib/serverCloud';
 import { parseTradingViewCSV, toTradingViewCSV } from '../lib/tradingview';
 import { getJSONSecret, setSecret } from '../lib/secure';
 import { platform } from '../lib/net';
@@ -104,6 +105,7 @@ export default function Connections({ data, update, openImport }: ViewProps) {
     setBusy(null);
   };
 
+  const web = serverAvailable();
   const doPluang = async () => {
     setBusy('pluang');
     try {
@@ -112,9 +114,12 @@ export default function Connections({ data, update, openImport }: ViewProps) {
         r = await syncPluangConnector(rate);
         update((d) => replaceSource(d, 'pluang', r!.holdings, { via: 'mcp', summary: r!.summary, message: `Live via Claude's Pluang connector · ${r!.summary.positions} positions` }));
       } else {
-        if (!(await pluangMcpConnected())) { toast('Opening Pluang sign-in in your browser…'); await connectPluang(); setPluangLive(true); resetPluangAvailability(); }
-        r = await syncPluangMcp(rate);
-        update((d) => replaceSource(d, 'pluang', r!.holdings, { via: 'mcp', summary: r!.summary, message: `Live via Pluang MCP · ${r!.summary.positions} positions` }));
+        if (!(await pluangMcpConnected())) {
+          toast(web ? 'Taking you to Pluang to sign in…' : 'Opening Pluang sign-in in your browser…');
+          if (!(await connectPluang())) return; // website: this tab is on its way to Pluang, it returns to /?pluang=connected
+          setPluangLive(true); resetPluangAvailability();
+        }
+        r = await syncPluangInto(update, rate);
       }
       toast(`Pluang synced: ${r.summary.positions} positions`);
     } catch (e: any) {
@@ -178,7 +183,7 @@ export default function Connections({ data, update, openImport }: ViewProps) {
       </div>
       {platform() === 'web' && (
         <div className="banner" style={{ background: 'var(--tip-soft)' }}><ShieldCheck color="var(--tip)" />
-          <div className="grow small"><b>Tip:</b> live sync (Bitget, Bittime, Alpaca) and price updates work best in the <b>desktop or mobile app</b>, and Pluang sign-in runs in the <b>desktop app</b>{pluangClaude ? ' (here in Claude, Pluang syncs through Claude\'s connector)' : ''}. <b>Smart scan</b> works everywhere. Web browsers block direct calls to exchange APIs (CORS), and API keys are never sent through a proxy.</div></div>
+          <div className="grow small"><b>Tip:</b> live sync (Bitget, Bittime, Alpaca) and price updates work best in the <b>desktop or mobile app</b>, and Pluang sign-in runs {web ? <>here too, through <b>your FinPlan server</b></> : <>in the <b>desktop app</b></>}{pluangClaude ? ' (here in Claude, Pluang syncs through Claude\'s connector)' : ''}. <b>Smart scan</b> works everywhere. Web browsers block direct calls to exchange APIs (CORS), and API keys are never sent through a proxy.</div></div>
       )}
 
       <div className="grid g4 keep">
@@ -216,6 +221,7 @@ export default function Connections({ data, update, openImport }: ViewProps) {
           <p className="small muted" style={{ margin: '0 0 10px' }}>
             Connects straight to Pluang's official MCP server (<code>mcp.pluang.com</code>). Sign in once on Pluang's own login page. FinPlan asks <b>only for read access</b> (portfolio + market data), never <i>trade:write</i>, so it cannot place orders.
             {pluangClaude ? <> Inside Claude, FinPlan reads your portfolio and cash wallets through <b>Claude's Pluang connector</b> (it syncs automatically when you open FinPlan).</>
+              : web ? <> <b>{pluangLive ? 'Connected' : 'Sign-in runs'} through your FinPlan server · read-only (market:read, portfolio:read); FinPlan never places trades.</b></>
               : !pluangMcpSupported() && <> Direct sign-in runs in the <b>desktop app</b>; here you can import a snapshot file, or use <b>Smart scan</b> on a screenshot of your Pluang portfolio.</>}
           </p>
           <div className="row">

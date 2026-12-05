@@ -1,7 +1,9 @@
-import type { Holding } from './types';
+import type { AppData, Holding } from './types';
 import { request } from './net';
 import { getJSONSecret, setSecret } from './secure';
 import { uid } from './store';
+import { call as srv, serverAvailable } from './serverCloud';
+import { replaceSource } from './holdings';
 
 /**
  * Direct, read-only connection to Pluang's official MCP server (Agentic Trading).
@@ -9,6 +11,10 @@ import { uid } from './store';
  *   Auth:    OAuth 2.1 — dynamic client registration + authorization code + PKCE (S256) + refresh tokens
  *   Scopes:  market:read portfolio:read   ← FinPlan never requests trade:write, so it cannot place orders
  * Sign-in opens Pluang's own login page in the system browser; FinPlan never sees the Pluang password/PIN.
+ *
+ * Two transports behind one `callTool(name, args)`:
+ *   desktop app → this file is the OAuth client and talks to mcp.pluang.com directly;
+ *   website     → the FinPlan server is the OAuth client (/api/pluang/*, tokens encrypted there); a browser can't do the redirect/CORS.
  */
 const ISSUER = 'https://mcp.pluang.com';
 const RESOURCE = 'https://mcp.pluang.com/mcp';
@@ -47,11 +53,23 @@ async function tokenRequest(meta: Meta, body: Record<string, string | undefined>
   return j as { access_token: string; refresh_token?: string; expires_in?: number };
 }
 
-export const pluangMcpSupported = () => !!window.finplanNative?.oauthAuthorize;
-export async function pluangMcpConnected() { return !!(await getJSONSecret<Session>(SECRET_KEY))?.refreshToken || !!(await getJSONSecret<Session>(SECRET_KEY))?.accessToken; }
+/** Website (FinPlan server bridge) as opposed to the desktop app. Not inside Claude: there the Claude connector is used. */
+const viaServer = () => serverAvailable();
+const webCall = async (path: string, body?: object) => (await srv(`/pluang/${path}`, body ? { method: 'POST', body: JSON.stringify(body) } : path === 'status' ? {} : { method: 'POST' })).json();
 
-/** Full sign-in: register FinPlan as an OAuth client (once), then authorize in the browser. */
-export async function connectPluang(): Promise<void> {
+export const pluangMcpSupported = () => !!window.finplanNative?.oauthAuthorize || viaServer();
+export async function pluangMcpConnected() {
+  if (viaServer()) return !!(await webCall('status').catch(() => null))?.connected;
+  const s = await getJSONSecret<Session>(SECRET_KEY);
+  return !!s?.refreshToken || !!s?.accessToken;
+}
+
+/**
+ * Full sign-in. Desktop: register FinPlan as an OAuth client (once), authorize in the system browser; resolves true when connected.
+ * Website: the server registers and returns Pluang's login URL; this tab goes there and comes back to /?pluang=connected (resolves false).
+ */
+export async function connectPluang(): Promise<boolean> {
+  if (viaServer()) { window.location.assign((await webCall('connect', {})).url); return false; }
   const n = window.finplanNative;
   if (!n?.oauthAuthorize || !n.oauthRedirectUri) throw new Error('Pluang sign-in runs in the FinPlan desktop app.');
   const meta = await metadata();
@@ -83,9 +101,11 @@ export async function connectPluang(): Promise<void> {
     client_secret: s.clientSecret, code_verifier: verifier, resource: RESOURCE,
   });
   await setSecret(SECRET_KEY, JSON.stringify({ ...s, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (t.expires_in || 3600) * 1000 }));
+  return true;
 }
 
 export async function disconnectPluang() {
+  if (viaServer()) { await webCall('disconnect', {}); return; }
   const s = await getJSONSecret<Session>(SECRET_KEY);
   if (s?.refreshToken || s?.accessToken) {
     try {
@@ -219,38 +239,56 @@ export function mapPluang(holdingsRes: any, walletsRes: any, fallbackUsdIdr: num
   };
 }
 
-/** Read the live Pluang portfolio (holdings + cash wallets). Retries once with a refreshed token. */
-export async function syncPluangMcp(fallbackUsdIdr: number): Promise<PluangPortfolio> {
+const UQ = 'FinPlan (read-only)';
+let shared: { p: Promise<{ client: McpClient; session: string }>; at: number } | null = null;
+/** Desktop transport: one MCP session shared for 20 min, retried once with a refreshed token on 401. */
+async function nativeCall(tool: string, args: Record<string, unknown>): Promise<any> {
   const run = async (force: boolean) => {
-    const mcp = new McpClient(await accessToken(force));
-    await mcp.init();
-    const userQuery = 'FinPlan weekly portfolio sync (read-only)';
-    const sess = await mcp.call('generate_new_session_id', { user_query: userQuery }).catch(() => null);
-    const chatSessionId = sess?.data?.chatSessionId || sess?.chatSessionId || crypto.randomUUID();
-    const args = { user_query: userQuery, chat_session_id: chatSessionId };
-    const [h, w] = await Promise.all([
-      mcp.call('portfolio_get_holdings', { ...args, category: 'all', limit: 200, sort_by: 'value_desc' }),
-      mcp.call('portfolio_get_wallet_balance', args).catch(() => null),
-    ]);
-    return mapPluang(h, w, fallbackUsdIdr);
+    if (!shared || force || Date.now() - shared.at > 20 * 60_000) {
+      const p = (async () => {
+        const client = new McpClient(await accessToken(force));
+        await client.init();
+        const s = await client.call('generate_new_session_id', { user_query: UQ }).catch(() => null);
+        return { client, session: s?.data?.chatSessionId || crypto.randomUUID() };
+      })();
+      p.catch(() => { shared = null; });
+      shared = { p, at: Date.now() };
+    }
+    const { client, session } = await shared.p;
+    return client.call(tool, { ...args, user_query: UQ, chat_session_id: session });
   };
-  try { return await run(false); }
-  catch (e: any) { if (e.status === 401) return run(true); throw e; }
+  try { return await run(false); } catch (e: any) { if (e.status === 401) return run(true); throw e; }
 }
 
-/** Read-only market-data call through the desktop app's own Pluang sign-in (used by Markets charts). */
-let shared: { client: McpClient; session: string; at: number } | null = null;
+/** Website transport: the FinPlan server relays an allow-list of read-only tools and handles tokens + chat session. */
+async function serverCall(tool: string, args: Record<string, unknown>): Promise<any> {
+  const j = await webCall('call', { tool, args });
+  if (j?.error === 'reauth') throw Object.assign(new Error('Pluang session expired, sign in again'), { needsLogin: true });
+  return j;
+}
+
+/** One Pluang MCP tool call on whichever transport applies. */
+const callTool = (tool: string, args: Record<string, unknown> = {}) => (viaServer() ? serverCall : nativeCall)(tool, args);
+
+/** Read the live Pluang portfolio (holdings + cash wallets). */
+export async function syncPluangMcp(fallbackUsdIdr: number): Promise<PluangPortfolio> {
+  const [h, w] = await Promise.all([
+    callTool('portfolio_get_holdings', { category: 'all', limit: 200, sort_by: 'value_desc' }),
+    callTool('portfolio_get_wallet_balance').catch(() => null),
+  ]);
+  return mapPluang(h, w, fallbackUsdIdr);
+}
+
+/** Sync and store the Pluang positions in the app's data. */
+export async function syncPluangInto(update: (f: (d: AppData) => AppData) => void, fallbackUsdIdr: number): Promise<PluangPortfolio> {
+  const r = await syncPluangMcp(fallbackUsdIdr);
+  update((d) => replaceSource(d, 'pluang', r.holdings, { via: 'mcp', summary: r.summary, message: `Live via Pluang MCP · ${r.summary.positions} positions` }));
+  return r;
+}
+
+/** Read-only market-data call through FinPlan's own Pluang sign-in (used by Markets charts). */
 export async function callPluangTool(tool: string, args: Record<string, unknown>): Promise<any> {
   const READ_ONLY = new Set(['indo_stocks_get_price', 'indo_stocks_get_ohlc', 'us_stocks_get_price', 'us_stocks_get_ohlc', 'crypto_get_price', 'crypto_get_ohlc']);
   if (!READ_ONLY.has(tool)) throw new Error('Not allowed');
-  const run = async (force: boolean) => {
-    if (!shared || force || Date.now() - shared.at > 20 * 60_000) {
-      const client = new McpClient(await accessToken(force));
-      await client.init();
-      const s = await client.call('generate_new_session_id', { user_query: 'FinPlan markets dashboard (read-only quotes)' }).catch(() => null);
-      shared = { client, session: s?.data?.chatSessionId || crypto.randomUUID(), at: Date.now() };
-    }
-    return shared.client.call(tool, { ...args, user_query: 'FinPlan markets dashboard (read-only quotes)', chat_session_id: shared.session });
-  };
-  try { return await run(false); } catch (e: any) { if (e.status === 401) return run(true); throw e; }
+  return callTool(tool, args);
 }
