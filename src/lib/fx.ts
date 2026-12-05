@@ -77,8 +77,11 @@ export function detectCurrency(text: string): string | undefined {
   const t = ` ${text} `.toUpperCase();
   if (/\bIDR\b|\bRUPIAH\b/.test(t)) return 'IDR';
   for (const c of CURRENCIES) if (c.code !== 'IDR' && new RegExp(`\\b${c.code}\\b`).test(t)) return c.code;
+  if (/S\$|\bSING(APORE)?\s?DOLL?AR/.test(t)) return 'SGD'; // before the generic dollar: "Singapore Dollar"
+  if (/\bAUSTRALIAN?\s?DOLL?AR/.test(t)) return 'AUD';
+  if (/\bHONG ?KONG\s?DOLL?AR/.test(t)) return 'HKD';
   if (/US\$|\bDOLLAR\b|\bDOLAR\b/.test(t)) return 'USD';
-  if (/S\$|\bSING(APORE)?\s?DOLLAR/.test(t)) return 'SGD';
+  if (/\bPOUND\b|\bSTERLING\b/.test(t)) return 'GBP';
   if (/\bYEN\b/.test(t)) return 'JPY';
   if (/\bEURO\b/.test(t)) return 'EUR';
   if (/\bRINGGIT\b/.test(t)) return 'MYR';
