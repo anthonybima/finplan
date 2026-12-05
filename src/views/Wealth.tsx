@@ -1,7 +1,7 @@
 import { AllocationCard } from '../components/Allocation';
 import { SptCard, SptCodeSelect } from '../components/Spt';
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
+import { Plus, Trash2, Copy, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { Account, AccountKind, AssetClass, Holding } from '../lib/types';
 import { balances, isLiquid } from '../lib/analytics';
@@ -256,7 +256,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const data = useMemo(() => ownerData(portfolioData(full, cur), owner), [full, cur, owner]);
   const [pfEdit, setPfEdit] = useState<string | null>(null); // '' = new portfolio
   const b = balances(data.accounts);
-  const [edit, setEdit] = useState<Account | 'new' | null>(null);
+  const [edit, setEdit] = useState<Account | 'new' | { draft: Account } | null>(null);
   const groups = KIND_ORDER;
   type View = 'compact' | 'cards' | 'table';
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem('finplan.wealthView2') as View) || 'compact'; } catch { return 'compact'; } });
@@ -374,7 +374,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
       {groupEdit !== null && <GroupsModal data={full} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
-      {edit && <AccountModal settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
+      {edit && <AccountModal key={edit === 'new' ? 'new' : 'draft' in edit ? edit.draft.id : edit.id} settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' || 'draft' in edit ? undefined : edit} draft={edit !== 'new' && 'draft' in edit ? edit.draft : undefined} onDuplicate={(draft) => setEdit({ draft })} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
     </>
   );
 }
@@ -437,14 +437,17 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
   );
 }
 
-function AccountModal({ a, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
-  const [x, setX] = useState<Account>(a ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
+/** A copy of an account to save as a new one: new id, " (copy)" name; account number and sync link are not copied. */
+const duplicateOf = (x: Account): Account => { const { accountNo, ref, synced, needsBalance, ...rest } = x; void accountNo; void ref; void synced; void needsBalance; return { ...rest, id: uid(), name: `${x.name} (copy)`, updatedAt: today() }; };
+
+function AccountModal({ a, draft, onDuplicate, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; onDuplicate?: (copy: Account) => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
+  const [x, setX] = useState<Account>(a ?? draft ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
   const [balTouched, setBalTouched] = useState(false);
   const guess = detectInstitution(x.name);
   const [rate, setRate] = useState(() => rateOf(settings, x.currency)); // the rate typed here is saved for that currency
   return (
-    <Modal title={a ? 'Edit account' : 'Add account'} onClose={onClose}>
+    <Modal title={a ? 'Edit account' : draft ? 'Duplicate account' : 'Add account'} onClose={onClose}>
       <div className="form">
         <Field label="Name" full><input className="input" autoFocus value={x.name} onChange={(e) => {
           const name = e.target.value; const bi = bondInfo(name);
@@ -484,7 +487,10 @@ function AccountModal({ a, onClose, update, groups, owners, settings, pfs, defau
         </>}
       </div>
       <div className="row between mt">
-        {a ? <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button> : <span />}
+        {a ? <div className="row">
+          <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button>
+          {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x))}><Copy size={16} />Duplicate</button>}
+        </div> : draft ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
         <button className="btn primary" disabled={!x.name} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = { ...withPortfolio(rest as Account, portfolioOf(x)), ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }; update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
