@@ -16,7 +16,7 @@
  *   DELETE /api/data                          (Bearer) → {rev}     (wipe everything)
  *   GET  /api/data/export                     (Bearer) → AppData JSON download
  *   GET|POST /api/files, GET|PUT|DELETE /api/files/:id   (Bearer) legacy encrypted copies
- *   GET  /api/pluang/status, POST /api/pluang/{connect,call,disconnect}, GET /api/pluang/callback   (Bearer; callback: state)
+ *   GET  /api/pluang/status, POST /api/pluang/{connect,finish,call,disconnect}, GET /api/pluang/callback   (Bearer; callback: state)
  *                                             read-only bridge to Pluang's official MCP server (tokens encrypted at rest)
  *   GET  /api/health
  *   /mcp + /oauth/* + /.well-known/*          Claude connector (OAuth 2.1 + MCP)
@@ -601,9 +601,14 @@ async function plDiscover() {
 }
 const plReason = (r) => String(r?.j?.error_description || r?.j?.error || `HTTP ${r?.status}`).slice(0, 120);
 
+// Pluang only registers loopback redirects (or its own allow-listed hosts), so by default the browser lands on
+// http://127.0.0.1:53682/callback?code&state (nothing listens; the page fails to load) and the user pastes that
+// address into FinPlan → POST /api/pluang/finish. PLUANG_REDIRECT=web uses our own /api/pluang/callback instead.
+const PL_REDIRECT = process.env.PLUANG_REDIRECT || 'http://127.0.0.1:53682/callback';
+
 /** Registers FinPlan at Pluang (once per redirect URI), then returns the authorization URL for this user. */
 async function plConnect(uid, origin) {
-  const meta = await plDiscover(), redirect = `${origin}/api/pluang/callback`;
+  const meta = await plDiscover(), redirect = PL_REDIRECT === 'web' ? `${origin}/api/pluang/callback` : PL_REDIRECT;
   let row = await plRow(uid);
   if (!row?.client_id || row.redirect_uri !== redirect) {
     // Public client first; if Pluang refuses it, register a confidential one (client_secret_post), as the desktop app does.
@@ -629,18 +634,22 @@ async function plToken(uid, row, grant) {
   if (r.status >= 400 || !r.j?.access_token) throw new HttpError(502, `Pluang sign-in: ${plReason(r)}`);
   await plSave(uid, { access_token: r.j.access_token, refresh_token: r.j.refresh_token || row.refresh_token, expires_at: Date.now() + (r.j.expires_in || 3600) * 1000, scope: r.j.scope || PL_SCOPE });
 }
+/** Finishes a sign-in from the redirect's query (code + state). `uid` given = must be that user's sign-in. Returns an error text or ''. */
+async function plFinish(q, uid) {
+  const state = q.get('state'), r = state && one('SELECT user_id, pending_at FROM pluang_auth WHERE pending_state=?', sha(state));
+  if (!r || (uid && r.user_id !== uid) || r.pending_at < Date.now() - PL_STATE_TTL) return 'Sign-in expired. Try again.';
+  const row = await plRow(r.user_id);
+  await plSave(r.user_id, { pending_state: null, pending_verifier: null, pending_at: null }); // single use
+  if (q.get('error') || !q.get('code')) return q.get('error_description') || q.get('error') || 'Pluang sign-in was cancelled';
+  try { await plToken(r.user_id, row, { grant_type: 'authorization_code', code: q.get('code'), redirect_uri: row.redirect_uri, code_verifier: row.pending_verifier }); }
+  catch (e) { return e.message; }
+  audit(r.user_id, 'pluang.connect', {});
+  return '';
+}
 async function plCallback(res, q, ip) {
   const back = (reason) => { res.writeHead(302, { Location: reason ? `/?pluang=error&reason=${encodeURIComponent(String(reason).slice(0, 120))}` : '/?pluang=connected', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(); };
   if (limited(`plcb:${ip}`, 30, 10 * 60e3)) return back('Too many attempts');
-  const state = q.get('state'), r = state && one('SELECT user_id, pending_at FROM pluang_auth WHERE pending_state=?', sha(state));
-  if (!r || r.pending_at < Date.now() - PL_STATE_TTL) return back('Sign-in expired. Try again.');
-  const row = await plRow(r.user_id);
-  await plSave(r.user_id, { pending_state: null, pending_verifier: null, pending_at: null }); // single use
-  if (q.get('error') || !q.get('code')) return back(q.get('error_description') || q.get('error') || 'Pluang sign-in was cancelled');
-  try { await plToken(r.user_id, row, { grant_type: 'authorization_code', code: q.get('code'), redirect_uri: row.redirect_uri, code_verifier: row.pending_verifier }); }
-  catch (e) { return back(e.message); }
-  audit(r.user_id, 'pluang.connect', {});
-  return back();
+  return back(await plFinish(q));
 }
 
 const plRefreshing = new Map(); // uid → in-flight refresh (refresh tokens rotate: never refresh twice at once)
@@ -727,6 +736,12 @@ async function handlePluang(req, res, p, m, me) {
   if (m === 'GET' && p === '/api/pluang/status') {
     const r = one('SELECT scope, expires_at FROM pluang_auth WHERE user_id=?', me.uid), connected = plConnected(me.uid);
     return send(res, 200, { connected, scope: connected ? r.scope : null, expiresAt: connected ? r.expires_at : null });
+  }
+  if (m === 'POST' && p === '/api/pluang/finish') { // body {url}: the address Pluang redirected to (loopback), pasted by the user
+    if (limited(`plf:${me.uid}`, 20, 10 * 60e3)) throw new HttpError(429, 'Too many attempts');
+    const body = await json(req); let q; try { const raw = String(body?.url || '').trim(); q = new URL(raw.includes('://') ? raw : `http://x/?${raw.replace(/^.*\?/, '')}`).searchParams; } catch { throw new HttpError(400, 'Paste the full address from the Pluang tab'); }
+    const err = await plFinish(q, me.uid);
+    return send(res, err ? 400 : 200, err ? { error: err } : { connected: true });
   }
   if (m === 'POST' && p === '/api/pluang/connect') { if (limited(`plc:${me.uid}`, 10, 10 * 60e3)) throw new HttpError(429, 'Too many sign-in attempts'); return send(res, 200, await plConnect(me.uid, originOf(req))); }
   if (m === 'POST' && p === '/api/pluang/call') { const b = await json(req); return send(res, 200, await plCall(me.uid, b.tool, b.args)); }

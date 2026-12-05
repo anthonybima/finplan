@@ -66,10 +66,11 @@ export async function pluangMcpConnected() {
 
 /**
  * Full sign-in. Desktop: register FinPlan as an OAuth client (once), authorize in the system browser; resolves true when connected.
- * Website: the server registers and returns Pluang's login URL; this tab goes there and comes back to /?pluang=connected (resolves false).
+ * Website: the server registers and returns Pluang's login URL (resolves to it). Pluang only allows loopback redirects, so after
+ * signing in that tab lands on http://127.0.0.1:53682/callback?code=…&state=… ("can't be reached"); the user pastes it → finishPluang.
  */
-export async function connectPluang(): Promise<boolean> {
-  if (viaServer()) { window.location.assign((await webCall('connect', {})).url); return false; }
+export async function connectPluang(): Promise<boolean | string> {
+  if (viaServer()) return (await webCall('connect', {})).url as string;
   const n = window.finplanNative;
   if (!n?.oauthAuthorize || !n.oauthRedirectUri) throw new Error('Pluang sign-in runs in the FinPlan desktop app.');
   const meta = await metadata();
@@ -103,6 +104,9 @@ export async function connectPluang(): Promise<boolean> {
   await setSecret(SECRET_KEY, JSON.stringify({ ...s, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (t.expires_in || 3600) * 1000 }));
   return true;
 }
+
+/** Website: completes sign-in from the address Pluang redirected to (pasted by the user). */
+export async function finishPluang(redirectedTo: string) { await webCall('finish', { url: redirectedTo }); }
 
 export async function disconnectPluang() {
   if (viaServer()) { await webCall('disconnect', {}); return; }

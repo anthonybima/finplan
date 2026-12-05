@@ -11,7 +11,7 @@ import { stockbitUrl } from '../lib/marketCatalog';
 import SmartScan from '../components/SmartScan';
 import { normYear } from '../lib/wealthYears';
 import { pluangConnectorAvailable, syncPluangConnector } from '../lib/pluangConnector';
-import { connectPluang, disconnectPluang, pluangMcpConnected, pluangMcpSupported, syncPluangInto } from '../lib/pluangMcp';
+import { connectPluang, disconnectPluang, finishPluang, pluangMcpConnected, pluangMcpSupported, syncPluangInto } from '../lib/pluangMcp';
 import { serverAvailable } from '../lib/serverCloud';
 import { parseTradingViewCSV, toTradingViewCSV } from '../lib/tradingview';
 import { getJSONSecret, setSecret } from '../lib/secure';
@@ -41,6 +41,8 @@ export default function Connections({ data, update, openImport }: ViewProps) {
   const [keyModal, setKeyModal] = useState<KeyExchange | null>(null);
   const [hasKey, setHasKey] = useState<Record<KeyExchange, boolean>>({ bitget: false, bittime: false, alpaca: false });
   const [pluangLive, setPluangLive] = useState(false);
+  const [pluangUrl, setPluangUrl] = useState(''); // website: Pluang login URL while waiting for the pasted redirect
+  const [pluangBack, setPluangBack] = useState('');
   const [scan, setScan] = useState<Source | 'any' | null>(null);
   const [pluangClaude, setPluangClaude] = useState(false); // Claude's own Pluang connector (artifact)
   const hasBitget = hasKey.bitget;
@@ -106,6 +108,14 @@ export default function Connections({ data, update, openImport }: ViewProps) {
   };
 
   const web = serverAvailable();
+  const finishWeb = async () => {
+    setBusy('pluang');
+    try {
+      await finishPluang(pluangBack); setPluangUrl(''); setPluangLive(true); resetPluangAvailability();
+      const r = await syncPluangInto(update, rate); toast(`Pluang connected · ${r.summary.positions} positions`);
+    } catch (e: any) { toast(e.message); }
+    setBusy(null);
+  };
   const doPluang = async () => {
     setBusy('pluang');
     try {
@@ -115,8 +125,9 @@ export default function Connections({ data, update, openImport }: ViewProps) {
         update((d) => replaceSource(d, 'pluang', r!.holdings, { via: 'mcp', summary: r!.summary, message: `Live via Claude's Pluang connector · ${r!.summary.positions} positions` }));
       } else {
         if (!(await pluangMcpConnected())) {
-          toast(web ? 'Taking you to Pluang to sign in…' : 'Opening Pluang sign-in in your browser…');
-          if (!(await connectPluang())) return; // website: this tab is on its way to Pluang, it returns to /?pluang=connected
+          if (!web) toast('Opening Pluang sign-in in your browser…');
+          const c = await connectPluang();
+          if (typeof c === 'string') { setPluangUrl(c); setPluangBack(''); setBusy(null); return; } // website: open + paste step below
           setPluangLive(true); resetPluangAvailability();
         }
         r = await syncPluangInto(update, rate);
@@ -231,6 +242,18 @@ export default function Connections({ data, update, openImport }: ViewProps) {
             {pluangLive && <button className="btn sm danger" onClick={async () => { await disconnectPluang(); setPluangLive(false); resetPluangAvailability(); toast('Pluang disconnected and access revoked'); }}><Unplug size={14} /> Disconnect</button>}
             <a className="btn sm" href="https://pluang.com/en/fitur/agentic-trading" target="_blank" rel="noreferrer"><ExternalLink size={14} /> About</a>
           </div>
+          {pluangUrl && <div className="card" style={{ marginTop: 10, padding: 12 }}>
+            <ol className="small" style={{ margin: '0 0 8px', paddingLeft: 18 }}>
+              <li><a href={pluangUrl} target="_blank" rel="noreferrer"><b>Open Pluang sign-in</b></a> (new tab) and sign in.</li>
+              <li>That tab then shows <i>“This site can’t be reached”</i> at <code>127.0.0.1</code>. That is expected.</li>
+              <li>Copy the <b>full address</b> from that tab’s address bar and paste it here.</li>
+            </ol>
+            <div className="row">
+              <input className="input" style={{ flex: 1 }} placeholder="http://127.0.0.1:53682/callback?code=…&state=…" value={pluangBack} onChange={(e) => setPluangBack(e.target.value)} />
+              <button className="btn sm primary" disabled={!!busy || !/code=/.test(pluangBack)} onClick={finishWeb}>Connect</button>
+              <button className="btn sm" onClick={() => setPluangUrl('')}>Cancel</button>
+            </div>
+          </div>}
         </ConnCard>
 
         {/* ---------- Alpaca ---------- */}
