@@ -9,8 +9,8 @@ import { manualAccounts, monthlyOf, reminderLabel, type ReminderState } from '..
 import { balances } from '../lib/analytics';
 import type { Page } from '../App';
 
-const KIND_ORDER: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'debt'];
-const KIND_TITLE: Record<AccountKind, string> = { bank: 'Bank accounts', ewallet: 'E-wallets', cash: 'Cash', investment: 'Investments (manual)', asset: 'Other assets', debt: 'Debts & loans' };
+const KIND_ORDER: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'receivable', 'debt'];
+const KIND_TITLE: Record<AccountKind, string> = { bank: 'Bank accounts', ewallet: 'E-wallets', cash: 'Cash', investment: 'Investments (manual)', asset: 'Other assets', receivable: 'Loans given (piutang)', debt: 'Debts & loans' };
 
 type Upd = (fn: (d: AppData) => AppData) => void;
 const setReminder = (update: Upd, patch: Partial<NonNullable<AppData['settings']['monthlyUpdate']>>) =>

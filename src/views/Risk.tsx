@@ -22,7 +22,7 @@ export default function Risk({ data, update, askClaude }: ViewProps) {
   // Rebalance: investable = all non-debt assets minus 6 months emergency cash
   const ef = h.avg.expense * 6;
   const investable = Math.max(0, p.total - ef);
-  const rebalance = prof ? classes.map((c) => {
+  const rebalance = prof ? classes.filter((c) => c !== 'receivable').map((c) => {
     const have = (p.rows.find((r) => r.cls === c)?.value || 0) - (c === 'cash' ? Math.min(ef, p.rows.find((r) => r.cls === 'cash')?.value || 0) : 0);
     const want = investable * (prof.target[c] || 0);
     return { c, label: ASSUMPTIONS[c].label, have: Math.max(0, have), want, diff: want - Math.max(0, have) };

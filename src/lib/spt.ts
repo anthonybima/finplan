@@ -12,6 +12,7 @@ import { refOf } from './accountNo';
 import { monthKey } from './format';
 import { yearOf } from './wealthYears';
 import { findCode, GROUP_LABEL, type SptCode } from './sptCodes';
+import { counterpartyOf, isPersonName } from './loans';
 
 export const WATERMARK = 'DRAF / MOCK';
 export const DISCLAIMER = 'DRAF / MOCK — bukan formulir resmi DJP; laporkan melalui Coretax';
@@ -54,7 +55,9 @@ export function sptCodeOf(a: Account): { code: string; debt: boolean; guessed?: 
   if (a.sptCode && findCode(a.sptCode, debt)) return { code: a.sptCode, debt };
   const t = (c: string, guessed?: boolean) => ({ code: c, debt, ...(guessed ? { guessed } : {}) });
   const n = a.name;
-  if (debt) return t(PRIVATE_LENDER.test(n) ? '109' : '101');
+  const who = counterpartyOf(a); // loan record: a person lent to / borrowed from me → "lainnya"; a company or bank → the bank / receivable code
+  if (debt) return t(who ? (isPersonName(who) ? '109' : '101') : PRIVATE_LENDER.test(n) ? '109' : '101');
+  if (a.kind === 'receivable') return t(who && isPersonName(who) ? '209' : '201');
   if (a.kind === 'cash') return t('101');
   if (a.kind === 'ewallet') return t('109');
   if (a.kind === 'bank') return t(/giro|current/i.test(n) ? '103' : TIME_DEPOSIT.test(n) || a.tenorMonths || a.maturity ? '104' : '102');
@@ -106,10 +109,10 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     if (!has) current.push(label);
     const c = findCode(code, debt) as SptCode;
     const fx = isFx(a) ? `mata uang ${a.currency}${has ? '' : ` ${fmtFx(a.fxBalance ?? 0, a.currency)} × kurs Rp ${fmtRate(rateOf(s, a.currency))}`}` : '';
-    const note = [`Pemilik: ${ownerOf(a, s)}`, fx, has ? '' : 'saldo saat ini (bukan per 31 Des)'].filter(Boolean).join('; ');
+    const note = [`Pemilik: ${ownerOf(a, s)}`, a.kind === 'receivable' && counterpartyOf(a) ? `Debitur: ${counterpartyOf(a)}` : '', fx, has ? '' : 'saldo saat ini (bukan per 31 Des)'].filter(Boolean).join('; ');
     if (debt) {
       const g0 = groupOf(a);
-      utang.push({ kode: c.code, deskripsi: label, pemberiUtang: g0 !== 'Other' ? g0 : a.name, tahun: a.opened?.slice(0, 4) || '', saldo: value, accountId: a.id, keterangan: note, basis });
+      utang.push({ kode: c.code, deskripsi: label, pemberiUtang: counterpartyOf(a) || (g0 !== 'Other' ? g0 : a.name), tahun: a.opened?.slice(0, 4) || '', saldo: value, accountId: a.id, keterangan: note, basis });
       if (!a.opened) noYear.push(label);
     } else {
       if (g) guessed.push(label);

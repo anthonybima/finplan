@@ -1,3 +1,4 @@
+import { useIntent } from '../lib/intent';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, RefreshCw, ExternalLink, Check, X, Search, Settings2 } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -243,6 +244,7 @@ export default function Markets({ data, update }: ViewProps) {
   const [inClaude, setInClaude] = useState<boolean | null>(null);
   const [lastRefresh, setLastRefresh] = useState(Date.now());
   const [hasPluang, setHasPluang] = useState(false);
+  useIntent(['market'], (i) => { if (i.t === 'market') setDetail({ ...W('quote', findInstrument(i.symbol).name, [i.symbol], '1M', 'l'), id: 'tmp' }); }); // from the spotlight search
   useEffect(() => { connectorAvailable().then((m) => setInClaude(!!m)); pluangAvailable().then(setHasPluang); }, []);
 
   useEffect(() => { // one-time upgrade of saved dashboards to the current sample layout

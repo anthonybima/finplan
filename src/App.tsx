@@ -2,7 +2,7 @@ import { serverMode } from './lib/serverCloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
-  Activity,
+  Activity, Search,
 } from 'lucide-react';
 import { useAppData } from './lib/store';
 import type { Session } from './lib/auth';
@@ -25,7 +25,10 @@ import { myDevice, registerDevice, type ThisDevice } from './lib/devices';
 import { getDevice, removeLocalUser } from './lib/auth';
 import { revalueFx } from './lib/fx';
 import { syncDrafts } from './lib/incomeSplit';
-import { liveStale, refreshLive } from './lib/live';
+import { liveStale, liveSummary, refreshLive } from './lib/live';
+import Spotlight, { SHORTCUT } from './components/Spotlight';
+import { sendIntent } from './lib/intent';
+import { pushRecent, type DoKind, type Item } from './lib/spotlight';
 import { monthlyOf, reminderLabel, reminderState, showReminderNotification } from './lib/reminders';
 import Welcome from './views/Welcome';
 import Dashboard from './views/Dashboard';
@@ -42,26 +45,13 @@ import Connections from './views/Connections';
 import Markets from './views/Markets';
 import Recap from './views/Recap';
 import { useViewMode } from './lib/viewMode';
+import { PAGES, type Page } from './lib/pages';
 
-export type Page = 'home' | 'markets' | 'recap' | 'txns' | 'plan' | 'wealth' | 'connections' | 'analyst' | 'risk' | 'advice' | 'ask' | 'news' | 'weekly' | 'settings';
+export type { Page };
 export interface ViewProps { data: AppData; update: (fn: (d: AppData) => AppData) => void; go: (p: Page) => void; openImport?: (what?: 'auto' | 'accounts' | 'portfolio') => void; askClaude?: (question: string) => void; enterBalances?: (ids: string[]) => void }
 
-const NAV: { id: Page; label: string; short?: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'home', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'markets', label: 'Markets', icon: CandlestickChart },
-  { id: 'recap', label: 'Market recap', short: 'Recap', icon: Activity },
-  { id: 'txns', label: 'Transactions', icon: ArrowLeftRight },
-  { id: 'plan', label: 'Plan & Goals', icon: Target },
-  { id: 'wealth', label: 'Portfolio', icon: Wallet },
-  { id: 'connections', label: 'Connections', icon: Plug },
-  { id: 'analyst', label: 'Analyst', icon: LineChart },
-  { id: 'risk', label: 'Risk', icon: ShieldAlert },
-  { id: 'advice', label: 'Advice', icon: Sparkles },
-  { id: 'ask', label: 'Ask Claude', icon: Bot },
-  { id: 'news', label: 'News', icon: Newspaper },
-  { id: 'weekly', label: 'Weekly review', icon: CalendarCheck },
-  { id: 'settings', label: 'Settings', icon: Cog },
-];
+const ICON: Record<Page, typeof LayoutDashboard> = { home: LayoutDashboard, markets: CandlestickChart, recap: Activity, txns: ArrowLeftRight, plan: Target, wealth: Wallet, connections: Plug, analyst: LineChart, risk: ShieldAlert, advice: Sparkles, ask: Bot, news: Newspaper, weekly: CalendarCheck, settings: Cog };
+const NAV = PAGES.map((p) => ({ ...p, icon: ICON[p.id] }));
 const MOBILE: Page[] = ['home', 'markets', 'recap', 'wealth'];
 
 export interface AppProps { session: Session; initial: AppData | null; persist: (d: AppData | null) => void; onLock: () => void; onSignOut: () => void }
@@ -71,6 +61,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   const [page, setPage] = useState<Page>('home');
   const [sheet, setSheet] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
+  const [spot, setSpot] = useState(false);
 
   useEffect(() => { if (data) setLocale(data.settings.locale, data.settings.currency); }, [data?.settings.locale, data?.settings.currency]);
   useEffect(() => { window.scrollTo(0, 0); document.querySelector('.phone-scroll')?.scrollTo(0, 0); }, [page]);
@@ -92,6 +83,17 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     const onTick = () => tick(); const t = setInterval(onTick, 60e3); document.addEventListener('visibilitychange', onTick);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', onTick); };
   }, [!!data]);
+  // ⌘K / Ctrl+K opens the search from anywhere; "/" does too when you are not typing in a field
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (!dataRef.current) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSpot((s) => !s); return; }
+      const t = e.target as HTMLElement | null;
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !(t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable))) { e.preventDefault(); setSpot(true); }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
   const meRec = myDevice(data, thisDev?.id);
   useEffect(() => {
     if (meRec?.status !== 'removed') return;
@@ -112,14 +114,19 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     (async () => {
       if (!(await pluangConnectorAvailable())) return;
       try {
-        const r = await syncPluangConnector(data!.settings.usdIdr);
-        update((d) => replaceSource(d, 'pluang', r.holdings, { via: 'mcp', summary: r.summary, message: `Live via Claude's Pluang connector · ${r.summary.positions} positions` }));
-        toast(`Pluang portfolio synced: ${r.summary.positions} positions`);
+        await pullPluangConnector();
       } catch (e: any) {
         update((d) => ({ ...d, settings: { ...d.settings, connections: { ...d.settings.connections, pluang: { ...d.settings.connections.pluang, status: 'error', message: e?.message || String(e) } } } }));
       }
     })();
   }, [hasData]);
+
+  /** Pull the Pluang portfolio through Claude's Pluang connector (inside Claude). */
+  const pullPluangConnector = async () => {
+    const r = await syncPluangConnector(dataRef.current!.settings.usdIdr);
+    update((d) => replaceSource(d, 'pluang', r.holdings, { via: 'mcp', summary: r.summary, message: `Live via Claude's Pluang connector · ${r.summary.positions} positions` }));
+    toast(`Pluang portfolio synced: ${r.summary.positions} positions`);
+  };
 
   // Back from Pluang's sign-in (the FinPlan server redirects to /?pluang=connected or /?pluang=error&reason=…): toast, sync, clean the URL.
   const pluangBack = useRef(false);
@@ -182,6 +189,44 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   if (!data) return <><Welcome onStart={(d) => setData({ ...d, settings: { ...d.settings, name: d.settings.name || session.user.name } })} /><ToastHost /></>;
 
   const go = (p: Page) => { setPage(p); setSheet(false); };
+  /** Enter on a search result: remember it, close the search, go there. Views that keep their own state (Portfolio, Transactions, Markets) get an intent (lib/intent.ts). */
+  const doAction = (what: DoKind) => {
+    switch (what) {
+      case 'addAccount': go('wealth'); sendIntent({ t: 'newAccount' }); break;
+      case 'addLoanTo': go('wealth'); sendIntent({ t: 'newAccount', loan: 'to' }); break;
+      case 'addLoanFrom': go('wealth'); sendIntent({ t: 'newAccount', loan: 'from' }); break;
+      case 'addTxn': setQuickAdd(true); break;
+      case 'import': setImportOpen('auto'); break;
+      case 'estatement': go('wealth'); sendIntent({ t: 'wealthDo', what: 'estatement' }); break;
+      case 'newPortfolio': go('wealth'); sendIntent({ t: 'wealthDo', what: 'newPortfolio' }); break;
+      case 'monthly': setMonthlyOpen(true); break;
+      case 'refreshPrices': toast('Refreshing prices…'); refreshLive(data, update).then((r) => toast(liveSummary(r))).catch(() => toast('Prices are not reachable right now')); break;
+      case 'syncPluang':
+        toast('Syncing Pluang…');
+        (async () => { if (await pluangConnectorAvailable()) await pullPluangConnector(); else { const x = await syncPluangInto(update, data.settings.usdIdr); toast(`Pluang synced: ${x.summary.positions} positions`); } })()
+          .catch((e: any) => { toast(e?.message || 'Pluang sync failed: connect it first'); go('connections'); });
+        break;
+      case 'askClaude': go('ask'); break;
+      case 'phoneView': setViewMode(viewMode === 'phone' ? 'auto' : 'phone'); break;
+      case 'lock': onLock(); break;
+      case 'signOut': onSignOut(); break;
+    }
+  };
+  const runSpot = (it: Item) => {
+    setSpot(false);
+    const a = it.act;
+    if (!(a.t === 'do' && (a.what === 'lock' || a.what === 'signOut'))) update((d) => ({ ...d, settings: { ...d.settings, recentSpotlight: pushRecent(d.settings.recentSpotlight, it.id) } }));
+    switch (a.t) {
+      case 'page': go(a.page); if (a.tab) sendIntent({ t: 'wealthTab', tab: a.tab }); break;
+      case 'account': if (a.synced) go('connections'); else { go('wealth'); sendIntent({ t: 'account', id: a.id }); } break;
+      case 'loan': go('wealth'); sendIntent({ t: 'loan', id: a.id }); break;
+      case 'holding': go('connections'); break;
+      case 'goal': go('plan'); break;
+      case 'txn': go('txns'); sendIntent({ t: 'txnSearch', q: a.q }); break;
+      case 'market': go('markets'); sendIntent({ t: 'market', symbol: a.symbol }); break;
+      case 'do': doAction(a.what); break;
+    }
+  };
   const props: ViewProps = { data, update, go, openImport: (w = 'auto') => setImportOpen(w), askClaude: (q) => { setAskPreset(q); go('ask'); }, enterBalances: (ids) => setNeedBal(ids) };
   const views: Record<Page, JSX.Element> = {
     home: <Dashboard {...props} weeklyDue={weeklyDue} />, markets: <Markets {...props} />, recap: <Recap {...props} />, txns: <Transactions {...props} />, plan: <Plan {...props} />,
@@ -196,6 +241,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     <div className="app">
       <aside className="sidebar">
         <div className="logo"><Logo />FinPlan</div>
+        <div style={{ padding: '0 10px 10px' }}><button className="btn spot-btn" onClick={() => setSpot(true)} aria-label="Search" title="Search (⌘K / Ctrl+K, or /)"><Search size={15} /> Search <kbd>{SHORTCUT()}</kbd></button></div>
         {NAV.map((n) => (
           <button key={n.id} className={`nav-btn ${page === n.id ? 'active' : ''}`} onClick={() => go(n.id)}>
             <n.icon size={18} />{n.label}{n.id === 'weekly' && weeklyDue && <span className="dot" title="Weekly review due" />}{(n.id === 'home' || n.id === 'wealth') && monthlyDue && <span className="dot" title="Monthly account update due" />}
@@ -214,7 +260,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
       </aside>
 
       <main>
-        <div className="sync-mobile"><SaveChip /></div>
+        <div className="sync-mobile"><button className="btn ghost sm" onClick={() => setSpot(true)} aria-label="Search" title="Search"><Search size={18} /></button><SaveChip /></div>
         <UpdateBanner />
         <PendingDevicesBanner data={data} update={update} me={thisDev} />
         {rem && (page === 'home' || page === 'wealth') && <MonthlyBanner state={rem} data={data} update={update} onOpen={() => setMonthlyOpen(true)} />}
@@ -245,6 +291,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
       {needBal && <MonthlyUpdateModal data={data} update={update} go={go} focusIds={needBal} onClose={() => setNeedBal(null)} onScan={() => setScanOpen(true)} onImport={() => setImportOpen('accounts')} />}
       {scanOpen && <SmartScan data={data} update={update} onClose={() => setScanOpen(false)} />}
       {importOpen && <ImportData data={data} update={update} go={go} what={importOpen} onClose={() => setImportOpen(null)} onNeedBalances={(ids) => { go('wealth'); setNeedBal(ids); }} />}
+      {spot && <Spotlight data={data} onClose={() => setSpot(false)} onPick={runSpot} />}
       <ToastHost />
     </div>
   );

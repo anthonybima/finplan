@@ -41,4 +41,6 @@ export async function refreshLive(data: AppData, update: (fn: (d: AppData) => Ap
   update((d) => applyLive(d, r));
   return r;
 }
+/** "Updated 5 prices · USD/IDR 16.500 · not available: X": the toast after a refresh. */
+export const liveSummary = (r: LiveResult) => `Updated ${r.prices.size} price${r.prices.size === 1 ? '' : 's'}${r.usd ? ` · USD/IDR ${Math.round(r.usd).toLocaleString('id-ID')}` : ''}${r.failed.length ? ` · not available: ${r.failed.slice(0, 5).join(', ')}` : ''}`;
 export const liveStale = (d: AppData) => !d.settings.liveAt || Date.now() - Date.parse(d.settings.liveAt) > LIVE_EVERY;

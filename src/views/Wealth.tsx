@@ -1,11 +1,16 @@
 import { AllocationCard } from '../components/Allocation';
 import { SptCard, SptCodeSelect } from '../components/Spt';
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Copy, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
+import { HandCoins, Plus, Trash2, Copy, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { Account, AccountKind, AssetClass, Holding } from '../lib/types';
 import { balances, isLiquid } from '../lib/analytics';
-import { ASSUMPTIONS, classOf, netOfTax } from '../lib/risk';
+import { ASSUMPTIONS, INVESTABLE, classOf, netOfTax } from '../lib/risk';
+import { LoansCard } from '../components/Loans';
+import { directionOf, isLoan, loanDraft, loanName, syncLoan, type Direction } from '../lib/loans';
+import { useIntent } from '../lib/intent';
+import { KIND_LABEL } from '../lib/accountKinds';
+import { WEALTH_TABS } from '../lib/pages';
 
 /** " (net 3.2% after 20% tax)" for time deposits: Indonesian final tax on deposit interest. */
 const netNote = (a: Account) => classOf(a) === 'deposit' && a.interestRate ? ` (net ${+netOfTax(a.interestRate).toFixed(2)}% after 20% tax)` : '';
@@ -165,6 +170,7 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
     { key: 'inv', label: 'Investments', note: 'funds, bonds, gold, crypto you track by hand', list: counted.filter((a) => !a.synced && a.kind === 'investment' && !isLiquid(a)), sign: 1 },
     { key: 'apps', label: 'Connected apps', list: counted.filter((a) => a.synced), sign: 1, note: 'positions + their cash (e.g. Pluang USD Cash, USDT)' },
     { key: 'other', label: 'Other assets', list: counted.filter((a) => !a.synced && a.kind === 'asset'), sign: 1 },
+    { key: 'recv', label: 'Loans given (piutang)', note: 'money others owe you', list: counted.filter((a) => a.kind === 'receivable'), sign: 1 },
     { key: 'debt', label: 'Debts', list: counted.filter((a) => a.kind === 'debt'), sign: -1 },
   ] as { key: string; label: string; list: Account[]; sign: 1 | -1; note?: string }[]).filter((r) => r.list.length);
   const notEntered = data.accounts.filter((a) => a.needsBalance);
@@ -210,19 +216,24 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
 }
 
 /** Extra sections as tabs, so the page stays one screen. */
-function MoreTabs({ data, full, cur, update }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; update: ViewProps['update'] }) {
+function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; update: ViewProps['update']; onEditLoan: (a: Account) => void; onNewLoan: (d: Direction) => void }) {
   const fx = usedCurrencies(data).length > 0, drafts = (full.allocations || []).filter((a) => a.status === 'draft').length;
-  const tabs = [{ v: 'alloc', l: 'Allocation' }, ...(cur === 'all' ? [{ v: 'split', l: `Income split${drafts ? ` (${drafts})` : ''}` }] : []), { v: 'currency', l: 'By currency' }, ...(fx ? [{ v: 'rates', l: 'Rates' }] : []), { v: 'year', l: 'By year' }, { v: 'spt', l: 'SPT Tahunan' }];
+  const T = (v: string, extra = '') => ({ v, l: WEALTH_TABS[v].label + extra });
+  const tabs = [T('alloc'), ...(cur === 'all' ? [T('split', drafts ? ` (${drafts})` : '')] : []), T('currency'), ...(fx ? [T('rates')] : []), T('year'), T('loans'), T('spt')];
   const [tab, setTab] = useState(() => { try { return localStorage.getItem('finplan.wealthTab') || 'alloc'; } catch { return 'alloc'; } });
   const pick = (v: string) => { const n = tab === v ? 'none' : v; setTab(n); try { localStorage.setItem('finplan.wealthTab', n); } catch { /* */ } };
+  const [loanFocus, setLoanFocus] = useState<string>();
+  const show = (v: string) => { setTab(v); try { localStorage.setItem('finplan.wealthTab', v); } catch { /* */ } };
+  useIntent(['wealthTab', 'loan', 'newAccount'], (i) => { if (i.t === 'wealthTab') show(i.tab); else if (i.t === 'loan') { show('loans'); setLoanFocus(i.id); } else if (i.t === 'newAccount' && i.loan) show('loans'); });
   return (
-    <div className="mt">
+    <div className="mt" id="wealth-tabs">
       <div className="tabs-row">{tabs.map((t) => <button key={t.v} className={`chip ${tab === t.v ? 'on' : ''}`} onClick={() => pick(t.v)}>{t.l}</button>)}</div>
       {tab === 'split' && cur === 'all' && <IncomeSplit data={full} update={update} />}
       {tab === 'alloc' && <AllocationCard data={data} update={update} />}
       {tab === 'currency' && <CurrencyCard data={data} />}
       {tab === 'rates' && fx && <RatesCard data={data} update={update} />}
       {tab === 'year' && data.accounts.length > 0 && <ByYear data={data} />}
+      {tab === 'loans' && <LoansCard data={data} update={update} focusId={loanFocus} onEdit={onEditLoan} onNew={onNewLoan} />}
       {tab === 'spt' && <SptCard data={full} update={update} />}
     </div>
   );
@@ -234,7 +245,7 @@ export function groupByCurrency(accts: Account[]) {
   return [...m.entries()].map(([c, list]) => ({ name: `${c} · ${ccyInfo(c)?.label || c}`, code: c, list: list.sort((a, z) => z.balance - a.balance), total: list.reduce((s, a) => s + signed(a), 0), native: c === 'IDR' ? undefined : list.reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * (a.fxBalance ?? 0), 0) }))
     .sort((a, z) => (a.code === 'IDR' ? -1 : z.code === 'IDR' ? 1 : z.total - a.total));
 }
-const KIND_ORDER: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'debt'];
+const KIND_ORDER: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'receivable', 'debt'];
 const NoBal = () => <span className="pill warn">balance not entered</span>;
 /** Account number: masked (···9990) or, when revealed, the full number; click to copy. */
 function AcctNo({ a, reveal }: { a: Account; reveal: boolean }) {
@@ -243,8 +254,8 @@ function AcctNo({ a, reveal }: { a: Account; reveal: boolean }) {
   return <button className="acct-no btnlike" title="Copy account number" onClick={(e) => { e.stopPropagation(); navigator.clipboard?.writeText(cleanNo(a.accountNo!)).then(() => toast('Account number copied')).catch(() => {}); }}>{t}</button>;
 }
 
-export const KIND_LABEL: Record<AccountKind, string> = { bank: 'Bank account', ewallet: 'E-wallet', cash: 'Cash', investment: 'Investment', asset: 'Other asset', debt: 'Debt / loan' };
-const KIND_ICON = { bank: Landmark, ewallet: Smartphone, cash: Banknote, investment: TrendingUp, asset: Home, debt: CreditCard };
+export { KIND_LABEL };
+const KIND_ICON = { bank: Landmark, ewallet: Smartphone, cash: Banknote, investment: TrendingUp, asset: Home, receivable: HandCoins, debt: CreditCard };
 
 export default function Wealth({ data: full, update, go, openImport, enterBalances }: ViewProps) {
   // one portfolio selected: every list, total and tab below gets that portfolio's slice of the data (insurance and groups stay global)
@@ -256,7 +267,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const data = useMemo(() => ownerData(portfolioData(full, cur), owner), [full, cur, owner]);
   const [pfEdit, setPfEdit] = useState<string | null>(null); // '' = new portfolio
   const b = balances(data.accounts);
-  const [edit, setEdit] = useState<Account | 'new' | { draft: Account } | null>(null);
+  const [edit, setEdit] = useState<Account | 'new' | { draft: Account; preset?: boolean } | null>(null);
   const groups = KIND_ORDER;
   type View = 'compact' | 'cards' | 'table';
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem('finplan.wealthView2') as View) || 'compact'; } catch { return 'compact'; } });
@@ -275,6 +286,18 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const setReveal = (f: (v: boolean) => boolean) => setRevealS((v) => { const n = f(v); try { localStorage.setItem('finplan.hideNumbers', n ? '0' : '1'); } catch { /* */ } return n; });
   const [bulkEdit, setBulkEdit] = useState(false);
   const open = (a: Account) => (a.synced ? go('connections') : setEdit(a));
+  const newLoan = (d: Direction) => setEdit({ draft: loanDraft(d, cur === 'all' ? undefined : cur === MAIN ? undefined : cur), preset: true });
+  // from the spotlight search: open an account / the loan form, or show a tab (a view that hides the account first shows everything)
+  useIntent(['account', 'newAccount', 'loan', 'wealthDo', 'wealthTab'], (i) => {
+    if (i.t === 'wealthTab') { if (i.tab === 'split') pick('all'); return; }
+    if (i.t === 'wealthDo') { if (i.what === 'estatement') setStmt(true); else setPfEdit(''); return; }
+    if (i.t === 'newAccount') { if (i.loan) { newLoan(i.loan); } else setEdit('new'); return; }
+    if (i.t !== 'account' && i.t !== 'loan') return;
+    const a = full.accounts.find((x) => x.id === i.id);
+    if (!a) return;
+    pick('all'); setOwnerPick('all');
+    if (i.t === 'account') open(a);
+  });
   const setAccountYear = (id: string, y?: string) => update((d) => ({ ...d, accounts: d.accounts.map((a) => (a.id === id ? { ...a, opened: y } : a)) }));
   const setHoldingYear = (id: string, y?: string) => update((d) => syncAccounts({ ...d, holdings: d.holdings.map((h) => (h.id === id ? { ...h, opened: y } : h)) }));
   return (
@@ -369,12 +392,12 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {!bulkEdit && <InsuranceSection data={full} update={update} />}
       {cur === 'all' && pfs.length > 1 && <PortfoliosCard data={full} onPick={pick} />}
       {cur !== 'all' && <ProjectionCard data={full} pid={cur} name={pfs.find((p) => p.id === cur)?.name || ''} />}
-      <MoreTabs data={data} full={full} cur={cur} update={update} />
+      <MoreTabs data={data} full={full} cur={cur} update={update} onEditLoan={open} onNewLoan={newLoan} />
       {!data.accounts.length && <Card className="mt"><div className="empty">Add your bank accounts, e-wallets (GoPay, OVO, DANA…), investments (stocks, mutual funds, SBN, gold, crypto) and debts (KPR, car loan, credit cards, paylater).</div></Card>}
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
       {groupEdit !== null && <GroupsModal data={full} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
-      {edit && <AccountModal key={edit === 'new' ? 'new' : 'draft' in edit ? edit.draft.id : edit.id} settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' || 'draft' in edit ? undefined : edit} draft={edit !== 'new' && 'draft' in edit ? edit.draft : undefined} onDuplicate={(draft) => setEdit({ draft })} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
+      {edit && <AccountModal key={edit === 'new' ? 'new' : 'draft' in edit ? edit.draft.id : edit.id} settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' || 'draft' in edit ? undefined : edit} draft={edit !== 'new' && 'draft' in edit ? edit.draft : undefined} preset={edit !== 'new' && 'draft' in edit && !!edit.preset} onDuplicate={(draft) => setEdit({ draft })} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
     </>
   );
 }
@@ -440,14 +463,20 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
 /** A copy of an account to save as a new one: new id, " (copy)" name; account number and sync link are not copied. */
 const duplicateOf = (x: Account): Account => { const { accountNo, ref, synced, needsBalance, ...rest } = x; void accountNo; void ref; void synced; void needsBalance; return { ...rest, id: uid(), name: `${x.name} (copy)`, updatedAt: today() }; };
 
-function AccountModal({ a, draft, onDuplicate, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; onDuplicate?: (copy: Account) => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
+function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; preset?: boolean; onDuplicate?: (copy: Account) => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
   const [x, setX] = useState<Account>(a ?? draft ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
   const [balTouched, setBalTouched] = useState(false);
   const guess = detectInstitution(x.name);
+  // loans: who, how much, when. Typing the amount borrowed / lent fills the outstanding balance of a new loan; the name follows the counterparty until you type your own.
+  const dir = directionOf(x), loanKind = isLoan(x);
+  const setLoan = (p: Partial<NonNullable<Account['loan']>>) => setX((y) => ({ ...y, loan: { direction: directionOf(y), counterparty: '', ...y.loan, ...p } }));
+  const setCounterparty = (cp: string) => setX((y) => { const auto = loanName(directionOf(y), y.loan?.counterparty ?? ''); return { ...y, ...(!y.name || y.name === auto ? { name: loanName(directionOf(y), cp) } : {}), loan: { direction: directionOf(y), ...y.loan, counterparty: cp } }; });
+  const setPrincipal = (principal: number) => setX((y) => ({ ...y, ...(!a && !balTouched ? (isFx(y) ? { fxBalance: principal } : { balance: principal }) : {}), loan: { direction: directionOf(y), counterparty: '', ...y.loan, principal: principal || undefined } }));
+  const canSave = !!(x.name || x.loan?.counterparty?.trim());
   const [rate, setRate] = useState(() => rateOf(settings, x.currency)); // the rate typed here is saved for that currency
   return (
-    <Modal title={a ? 'Edit account' : draft ? 'Duplicate account' : 'Add account'} onClose={onClose}>
+    <Modal title={a ? (loanKind ? 'Edit loan' : 'Edit account') : preset ? (dir === 'to' ? 'Add loan to someone' : 'Add loan from someone') : draft ? 'Duplicate account' : 'Add account'} onClose={onClose}>
       <div className="form">
         <Field label="Name" full><input className="input" autoFocus value={x.name} onChange={(e) => {
           const name = e.target.value; const bi = bondInfo(name);
@@ -459,11 +488,18 @@ function AccountModal({ a, draft, onDuplicate, onClose, update, groups, owners, 
         <Field label="Currency"><select className="input" value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; if (c === 'IDR') set({ currency: undefined, fxBalance: undefined }); else { const r = rateOf(settings, c); setRate(r); set({ currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
           {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.label}</option>)}</select></Field>
         {isFx(x) ? <>
-          <Field label={`${x.kind === 'debt' ? 'Outstanding balance' : 'Balance'} in ${x.currency}`}><input className="input" inputMode="decimal" aria-label="Balance in currency" placeholder="e.g. 12500.50" defaultValue={x.fxBalance ?? ''} key={x.currency} onChange={(e) => { setBalTouched(true); set({ fxBalance: parseFxAmount(e.target.value) }); }} />
+          <Field label={`${loanKind ? 'Outstanding balance' : 'Balance'} in ${x.currency}`}><input className="input" inputMode="decimal" aria-label="Balance in currency" placeholder="e.g. 12500.50" defaultValue={x.fxBalance ?? ''} key={x.currency} onChange={(e) => { setBalTouched(true); set({ fxBalance: parseFxAmount(e.target.value) }); }} />
             <div className="small muted mt-xs">≈ {money(Math.round((x.fxBalance ?? 0) * rate))} at {fmtRate(rate)}</div>{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>
           <Field label={`${x.currency}/IDR rate`}><input className="input" inputMode="decimal" aria-label="Rate" defaultValue={rate || ''} key={'r' + x.currency} onChange={(e) => setRate(parseFxAmount(e.target.value))} />
             <div className="small muted mt-xs">Used for all {x.currency} accounts. {rateInfo(settings, x.currency!).src === 'live' ? 'Live rate.' : 'Type your bank’s rate, or use Update rates in Portfolio.'}</div></Field>
-        </> : <Field label={x.kind === 'debt' ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
+        </> : <Field label={loanKind ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
+        {loanKind && <>
+          <Field label={dir === 'to' ? 'Borrower (who owes you)' : 'Lender (who you owe)'}><input className="input" aria-label="Counterparty" autoComplete="off" value={x.loan?.counterparty ?? ''} placeholder={dir === 'to' ? 'e.g. Budi' : 'e.g. Bank BCA, Pak Andi'} onChange={(e) => setCounterparty(e.target.value)} /></Field>
+          <Field label={`${dir === 'to' ? 'Amount lent' : 'Amount borrowed'} (principal)${isFx(x) ? ` in ${x.currency}` : ''}`}><MoneyInput value={x.loan?.principal ?? 0} onChange={setPrincipal} /></Field>
+          <Field label="Start date"><input className="input" type="date" aria-label="Loan start date" value={x.loan?.start ?? ''} onChange={(e) => setLoan({ start: e.target.value || undefined })} /></Field>
+          <Field label="Due date (jatuh tempo)"><input className="input" type="date" aria-label="Loan due date" value={x.loan?.due ?? x.maturity ?? ''} onChange={(e) => { setLoan({ due: e.target.value || undefined }); set({ maturity: e.target.value || undefined }); }} />{(x.loan?.due ?? x.maturity) && <div className="small muted mt-xs">{maturityLabel((x.loan?.due ?? x.maturity)!)}</div>}</Field>
+          <Field label="Loan note" full><input className="input" aria-label="Loan note" value={x.loan?.note ?? ''} onChange={(e) => setLoan({ note: e.target.value || undefined })} placeholder="e.g. for his shop, to be repaid monthly" /></Field>
+        </>}
         <Field label="Bank / app (group)"><input className="input" list="acct-groups" value={x.group ?? ''} placeholder={guess ? `${guess} (auto)` : 'e.g. Mayapada'} onChange={(e) => set({ group: e.target.value || undefined })} />
           <datalist id="acct-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></Field>
         <Field label="Pemilik rekening (owner)"><input className="input" list="acct-owners" autoComplete="off" value={x.owner ?? ''} placeholder="kosong = pemilik utama, mis. Anthony / Pasangan" onChange={(e) => set({ owner: e.target.value || undefined })} />
@@ -475,13 +511,13 @@ function AccountModal({ a, draft, onDuplicate, onClose, update, groups, owners, 
           <div className="small muted mt-xs">Kept encrypted on your devices; masked in lists; never sent to Claude.</div></Field>
         {(x.kind === 'investment' || x.kind === 'asset') && (
           <Field label="Asset class" full><select className="input" value={x.assetClass} onChange={(e) => set({ assetClass: e.target.value as AssetClass })}>
-            {(Object.keys(ASSUMPTIONS) as AssetClass[]).map((c) => <option key={c} value={c}>{ASSUMPTIONS[c].label}</option>)}</select></Field>
+            {INVESTABLE.map((c) => <option key={c} value={c}>{ASSUMPTIONS[c].label}</option>)}</select></Field>
         )}
-        <Field label={x.kind === 'debt' ? 'Year taken' : x.kind === 'investment' || x.kind === 'asset' ? 'Year bought / started' : 'Year opened'}>
+        <Field label={loanKind ? 'Year taken' : x.kind === 'investment' || x.kind === 'asset' ? 'Year bought / started' : 'Year opened'}>
           <input className="input" inputMode="numeric" placeholder="e.g. 2019" value={x.opened ?? ''} onChange={(e) => set({ opened: e.target.value.replace(/[^0-9-]/g, '').slice(0, 7) || undefined })} /></Field>
         <Field label="Interest rate (% per year)"><input className="input" inputMode="decimal" placeholder="e.g. 6.5" defaultValue={x.interestRate ?? ''} onChange={(e) => { const v = e.target.value.replace(',', '.').replace(/[^0-9.]/g, ''); set({ interestRate: v === '' ? undefined : (Number(v) as number) }); }} /></Field>
-        {(x.assetClass === 'bond' || x.assetClass === 'deposit' || x.kind === 'debt') && <Field label={x.kind === 'debt' ? 'Final payment date' : 'Maturity date'}><input className="input" type="date" value={x.maturity ?? ''} onChange={(e) => set({ maturity: e.target.value || undefined })} />{x.maturity && <div className="small muted mt-xs">{maturityLabel(x.maturity)}</div>}</Field>}
-        <Field label={x.kind === 'debt' ? 'Loan term' : 'Duration / term'}><input className="input" placeholder="e.g. 3 bulan, 12, 1 tahun" defaultValue={x.tenorMonths ? fmtTenor(x.tenorMonths) : ''} onChange={(e) => set({ tenorMonths: parseTenor(e.target.value) })} /></Field>
+        {(x.assetClass === 'bond' || x.assetClass === 'deposit') && <Field label="Maturity date"><input className="input" type="date" value={x.maturity ?? ''} onChange={(e) => set({ maturity: e.target.value || undefined })} />{x.maturity && <div className="small muted mt-xs">{maturityLabel(x.maturity)}</div>}</Field>}
+        <Field label={loanKind ? 'Loan term' : 'Duration / term'}><input className="input" placeholder="e.g. 3 bulan, 12, 1 tahun" defaultValue={x.tenorMonths ? fmtTenor(x.tenorMonths) : ''} onChange={(e) => set({ tenorMonths: parseTenor(e.target.value) })} /></Field>
         {x.kind === 'debt' && <>
           <Field label="Monthly installment"><MoneyInput value={x.monthlyPayment || 0} onChange={(monthlyPayment) => set({ monthlyPayment })} /></Field>
         </>}
@@ -490,8 +526,8 @@ function AccountModal({ a, draft, onDuplicate, onClose, update, groups, owners, 
         {a ? <div className="row">
           <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button>
           {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x))}><Copy size={16} />Duplicate</button>}
-        </div> : draft ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
-        <button className="btn primary" disabled={!x.name} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = { ...withPortfolio(rest as Account, portfolioOf(x)), ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }; update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
+        </div>   : draft && !preset ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
+        <button className="btn primary" disabled={!canSave} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
   );

@@ -4,7 +4,7 @@ import type { ViewProps } from '../App';
 import type { AssetClass, Budget, Goal } from '../lib/types';
 import { EXPENSE_CATEGORIES, NEEDS } from '../lib/types';
 import { averages, budgetStatus, byCategory, monthRange } from '../lib/analytics';
-import { ASSUMPTIONS } from '../lib/risk';
+import { ASSUMPTIONS, INVESTABLE } from '../lib/risk';
 import { goalOdds, incomePct } from '../lib/projection';
 import { MAIN, portfolioList } from '../lib/portfolios';
 import { Dot, PortfolioBar, usePortfolio } from '../components/PortfolioBar';
@@ -161,7 +161,7 @@ function GoalModal({ data, defaultPortfolio, g, onClose, update }: { data: ViewP
         {pfs.length > 1 && <Field label="Portfolio" full><select className="input" aria-label="Goal portfolio" value={x.portfolio || MAIN} onChange={(e) => set({ portfolio: e.target.value === MAIN ? undefined : e.target.value })}>
           {pfs.map((p) => <option key={p.id} value={p.id}>{p.name}{incomePct(data.settings, p.id) ? ` (gets ${incomePct(data.settings, p.id)}% of income)` : ''}</option>)}</select></Field>}
         <Field label="Invested in" full><select className="input" value={x.assetClass} onChange={(e) => set({ assetClass: e.target.value as AssetClass })}>
-          {(Object.keys(ASSUMPTIONS) as AssetClass[]).map((c) => <option key={c} value={c}>{ASSUMPTIONS[c].label} (~{pct(ASSUMPTIONS[c].ret, 1)}/yr, vol {pct(ASSUMPTIONS[c].vol, 0)})</option>)}</select></Field>
+          {INVESTABLE.map((c) => <option key={c} value={c}>{ASSUMPTIONS[c].label} (~{pct(ASSUMPTIONS[c].ret, 1)}/yr, vol {pct(ASSUMPTIONS[c].vol, 0)})</option>)}</select></Field>
       </div>
       {mc && (
         <div className="card mt" style={{ background: 'var(--bg)' }}>

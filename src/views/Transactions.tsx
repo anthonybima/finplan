@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { useIntent } from '../lib/intent';
 import { Download, FileText, FileUp, Plus, Search, Trash2, ArrowDownLeft, ArrowUpRight, Repeat } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { AppData, Txn, TxnType } from '../lib/types';
@@ -20,6 +21,7 @@ export default function Transactions({ data, update }: ViewProps) {
   const [importing, setImporting] = useState(false);
   const [stmt, setStmt] = useState(false);
   const [limit, setLimit] = useState(100);
+  useIntent(['txnSearch'], (i) => { if (i.t === 'txnSearch') { setQ(i.q); setMonth('all'); setType('all'); setCat('all'); } }); // from the spotlight search
 
   const months = useMemo(() => [...new Set(data.txns.map((t) => t.date.slice(0, 7)))].sort().reverse(), [data.txns]);
   const cats = useMemo(() => [...new Set(data.txns.map((t) => t.category))].sort(), [data.txns]);
@@ -84,7 +86,7 @@ export default function Transactions({ data, update }: ViewProps) {
 }
 
 export function TxnModal({ data, update, txn, onClose }: { data: AppData; update: ViewProps['update']; txn?: Txn; onClose: () => void }) {
-  const [t, setT] = useState<Txn>(txn ?? { id: uid(), date: today(), amount: 0, type: 'expense', category: 'Food & Dining', account: data.accounts.find((a) => a.kind !== 'debt')?.id || '', note: '', source: 'manual' });
+  const [t, setT] = useState<Txn>(txn ?? { id: uid(), date: today(), amount: 0, type: 'expense', category: 'Food & Dining', account: data.accounts.find((a) => a.kind !== 'debt' && a.kind !== 'receivable')?.id || '', note: '', source: 'manual' });
   const set = (p: Partial<Txn>) => setT((x) => ({ ...x, ...p }));
   const catList = t.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   const save = () => {

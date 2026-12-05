@@ -21,7 +21,7 @@ export function splitIncome(t: Pick<Txn, 'amount'>, rule: IncomeShare[]): Split[
 }
 
 /** Accounts money can be moved into / out of automatically: rupiah, not a debt, not managed by a connection. */
-export const movable = (a: Account) => a.kind !== 'debt' && !a.synced && !isFx(a);
+export const movable = (a: Account) => a.kind !== 'debt' && a.kind !== 'receivable' && !a.synced && !isFx(a);
 
 const draftOf = (t: Txn, rule: IncomeShare[]): Allocation => ({ id: uid(), txn: t.id, date: t.date, amount: t.amount, source: t.account || undefined, splits: splitIncome(t, rule), status: 'draft' });
 

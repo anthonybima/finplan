@@ -17,7 +17,7 @@ import type { Page } from '../App';
 import { MAIN, portfolioList, selectedPortfolio } from '../lib/portfolios';
 
 type What = 'auto' | 'accounts' | 'portfolio';
-const KINDS: { v: AccountKind; l: string }[] = [{ v: 'bank', l: 'Bank' }, { v: 'ewallet', l: 'E-wallet' }, { v: 'cash', l: 'Cash' }, { v: 'investment', l: 'Investment' }, { v: 'asset', l: 'Asset' }, { v: 'debt', l: 'Debt' }];
+const KINDS: { v: AccountKind; l: string }[] = [{ v: 'bank', l: 'Bank' }, { v: 'ewallet', l: 'E-wallet' }, { v: 'cash', l: 'Cash' }, { v: 'investment', l: 'Investment' }, { v: 'asset', l: 'Asset' }, { v: 'debt', l: 'Debt' }, { v: 'receivable', l: 'Loan given (piutang)' }];
 
 interface Table { id: string; grid: Grid; kind: TableKind; amap: AccountMap; pmap: PortfolioMap }
 interface Props { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; go?: (p: Page) => void; what?: What; onNeedBalances?: (ids: string[]) => void }
@@ -220,7 +220,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
                         <td data-l="Save as">{r.insurance ? <span className="pill">Insurance · not in net worth</span> : <select className="input" value={r.match} onChange={(e) => setRow(r.key, { match: e.target.value })} style={{ minWidth: 150 }}>
                           <option value="new">＋ New account</option>
                           {manual.map((a) => <option key={a.id} value={a.id}>Update “{a.name}”</option>)}</select>}</td>
-                        <td data-l="Interest %">{r.kind === 'debt' || r.kind === 'investment' ? <NumIn v={r.rate ?? 0} on={(v) => setRow(r.key, { rate: v || undefined })} /> : <span className="muted">—</span>}</td>
+                        <td data-l="Interest %">{r.kind === 'debt' || r.kind === 'receivable' || r.kind === 'investment' ? <NumIn v={r.rate ?? 0} on={(v) => setRow(r.key, { rate: v || undefined })} /> : <span className="muted">—</span>}</td>
                         <td data-l="Monthly pay">{r.kind === 'debt' ? <NumIn v={r.payment ?? 0} on={(v) => setRow(r.key, { payment: v || undefined })} /> : <span className="muted">—</span>}</td>
                         <td data-l="Since"><input className="input" inputMode="numeric" maxLength={4} placeholder="year" value={r.opened ?? ''} onChange={(e) => setRow(r.key, { opened: e.target.value.replace(/\D/g, '').slice(0, 4) || undefined })} style={{ width: 70 }} /></td>
                         <td data-l="Bank / app"><input className="input" list="imp-groups" value={r.group ?? ''} placeholder="e.g. Mayapada" onChange={(e) => setRow(r.key, { group: e.target.value || undefined })} style={{ width: 120 }} /></td>

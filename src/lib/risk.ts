@@ -12,15 +12,18 @@ export const ASSUMPTIONS: Record<AssetClass, { label: string; ret: number; vol: 
   gold:       { label: 'Gold',                 ret: 0.07,  vol: 0.15, crash: -0.10 },
   property:   { label: 'Property',             ret: 0.05,  vol: 0.08, crash: -0.15 },
   crypto:     { label: 'Crypto',               ret: 0.15,  vol: 0.70, crash: -0.70 },
+  receivable: { label: 'Loans given / piutang', ret: 0,     vol: 0.02, crash: -0.25 }, // return = the loan's own interest rate (accountReturn); crash = a borrower who cannot repay
 };
 const CLASSES = Object.keys(ASSUMPTIONS) as AssetClass[];
+/** Classes you can invest in or pick for a goal: everything except loans given, which are made by lending (kind 'receivable'). */
+export const INVESTABLE = CLASSES.filter((c) => c !== 'receivable');
 
 /** Indonesian final tax on deposit / savings interest (PPh final Pasal 4(2), 20%). */
 export const DEPOSIT_TAX = 0.2;
 export const netOfTax = (grossPct: number) => grossPct * (1 - DEPOSIT_TAX);
 /** Expected annual return of one account: a time deposit with its own rate earns that rate after 20% tax; else the class assumption. */
 export const accountReturn = (a: Account, c = classOf(a)) =>
-  c === 'deposit' && a.interestRate != null ? netOfTax(a.interestRate) / 100 : c ? ASSUMPTIONS[c].ret : 0;
+  c === 'deposit' && a.interestRate != null ? netOfTax(a.interestRate) / 100 : c === 'receivable' ? (a.interestRate || 0) / 100 : c ? ASSUMPTIONS[c].ret : 0;
 
 // Simplified correlation groups
 function corr(a: AssetClass, b: AssetClass) {
@@ -34,6 +37,7 @@ function corr(a: AssetClass, b: AssetClass) {
 
 export function classOf(a: Account): AssetClass | null {
   if (a.kind === 'debt') return null;
+  if (a.kind === 'receivable') return 'receivable';
   if (a.kind === 'investment' || a.kind === 'asset') return a.assetClass || 'stock';
   return 'cash';
 }

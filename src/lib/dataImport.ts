@@ -4,6 +4,7 @@
  */
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
+import { syncLoan } from './loans';
 import type { Account, AccountKind, AppData, AssetClass, Holding, Source } from './types';
 import { uid } from './store';
 import { today } from './format';
@@ -220,6 +221,7 @@ type KindRule = [RegExp, AccountKind, AssetClass?, string?]; // [pattern, kind, 
 const KIND_WORDS: KindRule[] = [
   [/(asuransi|insurance|allianz|chubb|prudential|manulife|\baxa\b|msig|sequis|avrist|\bfwd\b|\baia\b).*(unit ?link|smart ?link|link\b|fund|investa)|(unit ?link|smart ?link).*(asuransi|insurance)/i, 'investment', 'mutualfund'],
   [/asuransi|insurance|polis|bpjs/i, 'asset', 'property', '__insurance'],
+  [/piutang|receivable|loan given|loan to\b|pinjaman (ke|untuk|diberikan)|lent to/i, 'receivable'],
   [/kartu kredit|credit card|\bcc\b|paylater|pay later|kredivo|akulaku|spaylater|gopaylater|pinjaman|loan|\bkpr\b|\bkta\b|cicilan|hutang|utang|debt|leasing|multifinance|mortgage/i, 'debt'],
   [/brankas|safe deposit|safe ?box|sdb\b/i, 'asset', 'gold', 'Safe deposit box: tick it and enter the value of what is inside to track it.'],
   [/deposito|time deposit|bilyet|\bdeposit\b/i, 'investment', 'deposit'],
@@ -234,7 +236,7 @@ const KIND_WORDS: KindRule[] = [
   [/gopay|\bovo\b|\bdana\b|shopee ?pay|link ?aja|paypal|\bwise\b|e-?wallet|dompet digital|\bflip\b|astrapay|i\.saku|isaku|sakuku|doku/i, 'ewallet'],
   [/\bcash\b|tunai|uang tunai|dompet\b|\bkas\b|petty/i, 'cash'],
 ];
-const KIND_ALIAS: Record<string, AccountKind> = { bank: 'bank', tabungan: 'bank', rekening: 'bank', ewallet: 'ewallet', 'e-wallet': 'ewallet', wallet: 'ewallet', cash: 'cash', tunai: 'cash', investment: 'investment', investasi: 'investment', asset: 'asset', aset: 'asset', harta: 'asset', debt: 'debt', hutang: 'debt', utang: 'debt', pinjaman: 'debt', loan: 'debt', liability: 'debt', kewajiban: 'debt' };
+const KIND_ALIAS: Record<string, AccountKind> = { bank: 'bank', tabungan: 'bank', rekening: 'bank', ewallet: 'ewallet', 'e-wallet': 'ewallet', wallet: 'ewallet', cash: 'cash', tunai: 'cash', investment: 'investment', investasi: 'investment', asset: 'asset', aset: 'asset', harta: 'asset', receivable: 'receivable', piutang: 'receivable', 'loan given': 'receivable', 'loan to': 'receivable', 'loan out': 'receivable', 'pinjaman diberikan': 'receivable', debt: 'debt', hutang: 'debt', utang: 'debt', pinjaman: 'debt', loan: 'debt', liability: 'debt', kewajiban: 'debt' };
 
 export function inferKind(name: string, typeText = ''): { kind: AccountKind; assetClass?: AssetClass; exclude?: string } {
   const t = typeText.toLowerCase().trim();
@@ -309,7 +311,7 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
     if (n == null) { if (!listMode) continue; needsBalance = true; }
     const { kind, assetClass, exclude } = inferKind(original, cell(r, m.kind));
     const debtByType = /debt|hutang|utang|pinjaman|loan|liabil|kewajiban/i.test(cell(r, m.kind));
-    const isDebt = kind === 'debt' || debtByType || (n != null && n < 0 && kind !== 'bank' && kind !== 'ewallet' && kind !== 'cash');
+    const isDebt = kind !== 'receivable' && (kind === 'debt' || debtByType || (n != null && n < 0 && kind !== 'bank' && kind !== 'ewallet' && kind !== 'cash'));
     let name = cleanAccountName(original, owner || mainOwner);
     if (owner && mainOwner && owner.toUpperCase() !== mainOwner) { name += ` (a/n ${cleanAccountName(owner)})`; include = false; notes.push(`Owner: ${cleanAccountName(owner)}, not ${cleanAccountName(mainOwner)}. Tick it if you manage this money.`); }
     const status = cell(r, m.status);
@@ -376,7 +378,7 @@ export function applyAccounts(d: AppData, rows: AccountRow[], portfolio?: string
       added++; if (unknown) needBalance.push(id);
     }
   }
-  return { data: syncAccounts({ ...d, accounts, ...(policies.length ? { policies } : {}) }), updated, added, needBalance, insured };
+  return { data: syncAccounts({ ...d, accounts: accounts.map((a) => (a.loan ? syncLoan(a) : a)), ...(policies.length ? { policies } : {}) }), updated, added, needBalance, insured };
 }
 
 /* ------------------------------------------------------------------ JSON */
@@ -405,7 +407,7 @@ export function accountsPrompt(text: string) {
 Rules:
 - One entry per account / wallet / card / loan. Ignore transactions, promos, menus.
 - Copy numbers exactly; convert Indonesian formatting (1.234.567,5) to plain numbers. Expand jt/rb/K/M suffixes.
-- kind: "bank" (savings/current), "ewallet" (GoPay, OVO, DANA, ShopeePay…), "cash", "investment" (funds, deposits, bonds, gold, RDN), "asset" (property, vehicle), "debt" (credit card bill, loan, paylater; balance = amount owed, positive).
+- kind: "bank" (savings/current), "ewallet" (GoPay, OVO, DANA, ShopeePay…), "cash", "investment" (funds, deposits, bonds, gold, RDN), "asset" (property, vehicle), "debt" (credit card bill, loan, paylater; balance = amount owed, positive), "receivable" (money someone owes the user / piutang; balance positive).
 - assetClass only for investment/asset: deposit|bond|stock|mutualfund|crypto|gold|property.
 Reply with ONLY JSON: {"accounts":[{"name":"BCA Tahapan","kind":"bank","assetClass":null,"balance":15000000,"currency":"IDR","interestRate":null,"monthlyPayment":null,"opened":null}]} (opened = year the account was opened, only if shown)
 ${text ? `\nText provided by the user:\n"""\n${text.slice(0, 40000)}\n"""` : ''}`;
@@ -414,7 +416,7 @@ export function aiToAccounts(raw: any, d: AppData): AccountRow[] {
   const list: any[] = (typeof raw === 'string' ? extractJSON(raw) : raw)?.accounts || (Array.isArray(raw) ? raw : []);
   return list.filter((a) => a && a.name && a.balance != null).map((a) => {
     const n = typeof a.balance === 'number' ? a.balance : parseNumber(String(a.balance)) ?? 0;
-    const kinds: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'debt'];
+    const kinds: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'debt', 'receivable'];
     const kind: AccountKind = kinds.includes(a.kind) ? a.kind : inferKind(String(a.name)).kind;
     return { key: uid(), include: true, name: String(a.name), kind, assetClass: a.assetClass || undefined, balance: Math.abs(n), currency: detectCurrency(String(a.currency || '')) || 'IDR', rate: a.interestRate ?? undefined, payment: a.monthlyPayment ?? undefined, opened: normYear(a.opened), match: matchAccount(String(a.name), d.accounts) } as AccountRow;
   });
@@ -432,7 +434,7 @@ const ACC_EX = new Set(ACCOUNT_EXAMPLES.map((r) => exKey(r[0], r[2])));
 const PORT_EX = new Set(PORT_EXAMPLES.map((r) => exKey(r[0], r[4])));
 export const isExampleAccount = (name: string, balance: number) => ACC_EX.has(exKey(name, balance));
 export const isExamplePosition = (symbol: string, avgPrice: number) => PORT_EX.has(exKey(symbol, avgPrice));
-const KIND_OUT: Record<AccountKind, string> = { bank: 'bank', ewallet: 'ewallet', cash: 'cash', investment: 'investment', asset: 'asset', debt: 'debt' };
+const KIND_OUT: Record<AccountKind, string> = { bank: 'bank', ewallet: 'ewallet', cash: 'cash', investment: 'investment', asset: 'asset', debt: 'debt', receivable: 'receivable' };
 
 export function accountsSheet(d?: AppData): (string | number)[][] {
   const rows = d ? d.accounts.filter((a) => !a.synced).map((a) => [a.name, KIND_OUT[a.kind], a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance, a.currency || 'IDR', a.interestRate ?? '', a.monthlyPayment ?? '', a.opened ?? '', a.accountNo || (a.ref ?? ''), a.group ?? '', a.tenorMonths ?? ''])
@@ -453,7 +455,7 @@ export function workbook(d?: AppData): Uint8Array {
   const p = XLSX.utils.aoa_to_sheet(portfolioSheet(d)); p['!cols'] = [{ wch: 9 }, { wch: 26 }, { wch: 10 }, { wch: 7 }, { wch: 11 }, { wch: 11 }, { wch: 9 }, { wch: 11 }, { wch: 12 }];
   const help = XLSX.utils.aoa_to_sheet([
     ['FinPlan import template'], [''],
-    ['Accounts sheet', 'Type = bank, ewallet, cash, investment, asset or debt. For debt, Balance = amount owed (positive).'],
+    ['Accounts sheet', 'Type = bank, ewallet, cash, investment, asset, debt or receivable (piutang: money you lent). For debt and receivable, Balance = amount still owed (positive).'],
     ['', 'Rows are matched to your accounts by name: same name = balance updated, new name = account added.'],
     ['Portfolio sheet', 'Fill Qty (shares/coins) OR Lot (Indonesian stocks, 1 lot = 100 shares). Prices per share/coin.'],
     ['', 'Broker = stockbit, pluang, bitget, bittime, alpaca, tradingview or manual.'],

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Check, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type { Account, AccountKind, AppData, AssetClass } from '../lib/types';
-import { ASSUMPTIONS } from '../lib/risk';
+import { syncLoan } from '../lib/loans';
+import { ASSUMPTIONS, INVESTABLE } from '../lib/risk';
 import { money, today } from '../lib/format';
 import { uid } from '../lib/store';
 import { normYear } from '../lib/wealthYears';
@@ -12,8 +13,8 @@ import { CURRENCIES, toIdr } from '../lib/fx';
 import { toast } from './ui';
 import { MAIN, ownerList, portfolioList, portfolioOf } from '../lib/portfolios';
 
-const KINDS: [AccountKind, string][] = [['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['investment', 'Investment'], ['asset', 'Asset'], ['debt', 'Debt']];
-const CLASSES = Object.keys(ASSUMPTIONS) as AssetClass[];
+const KINDS: [AccountKind, string][] = [['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['investment', 'Investment'], ['asset', 'Asset'], ['debt', 'Debt'], ['receivable', 'Loan given']];
+const CLASSES = INVESTABLE;
 const short = (c: AssetClass) => ASSUMPTIONS[c].label.split(' (')[0].split(' / ')[0];
 
 /** One editable row. `orig` is the saved account (undefined for a new row). */
@@ -118,7 +119,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
       a.interestRate = rate ?? undefined; a.tenorMonths = parseTenor(r.tenor); a.monthlyPayment = pay ?? undefined; a.opened = normYear(r.opened);
       if (bal != null && balChanged) delete a.needsBalance; else if (r.orig?.needsBalance && bal == null) a.needsBalance = true;
       for (const k of Object.keys(a) as (keyof Account)[]) if (a[k] === undefined) delete a[k];
-      return a;
+      return syncLoan(a);
     };
     update((d) => {
       const accounts: Account[] = [];

@@ -11,8 +11,20 @@ export interface Txn {
   source: 'manual' | 'import' | 'estatement';
 }
 
-export type AccountKind = 'cash' | 'bank' | 'ewallet' | 'investment' | 'asset' | 'debt';
-export type AssetClass = 'cash' | 'deposit' | 'bond' | 'stock' | 'mutualfund' | 'crypto' | 'gold' | 'property';
+export type AccountKind = 'cash' | 'bank' | 'ewallet' | 'investment' | 'asset' | 'debt' | 'receivable';
+export type AssetClass = 'cash' | 'deposit' | 'bond' | 'stock' | 'mutualfund' | 'crypto' | 'gold' | 'property' | 'receivable';
+
+/** Details of a loan (lib/loans.ts). direction 'from' = money I borrowed (kind 'debt', utang); 'to' = money I lent (kind 'receivable', piutang). */
+export interface LoanPayment { id: string; date: string; amount: number; note?: string }
+export interface LoanInfo {
+  direction: 'from' | 'to';
+  counterparty: string; // who lent / borrowed: a person or an institution. Never sent to Claude unless names are included (lib/aiContext.ts)
+  principal?: number;   // amount lent / borrowed originally, in the account's currency
+  start?: string;       // YYYY-MM-DD
+  due?: string;         // YYYY-MM-DD
+  note?: string;
+  payments?: LoanPayment[]; // repayments recorded so far (each one also reduced `balance`)
+}
 
 export interface Account {
   id: string;
@@ -35,6 +47,7 @@ export interface Account {
   needsBalance?: boolean; // imported without a balance: enter it in the monthly update
   portfolio?: string; // portfolio id (Settings.portfolios); missing = 'main' (lib/portfolios.ts)
   owner?: string;   // account holder, e.g. "Anthony", "Spouse"; missing = the main taxpayer (lib/portfolios.ts ownerOf). Never sent to Claude.
+  loan?: LoanInfo; // kind 'debt' / 'receivable' only: who, how much, when, repayments (lib/loans.ts)
   sptCode?: string; // SPT Tahunan asset / debt code override (lib/sptCodes.ts); missing = guessed from kind / class / name
 }
 
@@ -161,6 +174,7 @@ export interface Settings {
   devicesNeedApproval?: boolean; // new devices wait until an allowed device approves them
   taxpayer?: Taxpayer;
   sptYearEnd?: Record<string, Record<string, number>>; // tax year → account id → rupiah value on 31 Dec (accounts keep no history, so you type it)
+  recentSpotlight?: string[];    // ids of the last things picked in the ⌘K search (lib/spotlight.ts)
   keepDemo?: boolean;            // user chose to keep the sample data (hides the 'remove sample data' banner)
 }
 

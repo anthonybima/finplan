@@ -4,7 +4,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import type { AppData, AssetClass } from '../lib/types';
 import { allocation, ASSUMPTIONS, classOf, riskProfile } from '../lib/risk';
 import { valueIDR } from '../lib/holdings';
-import { refreshLive } from '../lib/live';
+import { liveSummary, refreshLive } from '../lib/live';
 import { money, pct } from '../lib/format';
 import { Card, COLORS, toast } from './ui';
 
@@ -34,7 +34,7 @@ export function AllocationCard({ data, update }: { data: AppData; update: (fn: (
     setBusy(true);
     try {
       const r = await refreshLive(data, update);
-      toast(`Updated ${r.prices.size} price${r.prices.size === 1 ? '' : 's'}${r.usd ? ` · USD/IDR ${Math.round(r.usd).toLocaleString('id-ID')}` : ''}${r.failed.length ? ` · not available: ${r.failed.slice(0, 5).join(', ')}` : ''}`);
+      toast(liveSummary(r));
     } catch { toast('Prices are not reachable right now'); }
     setBusy(false);
   };
@@ -78,7 +78,7 @@ export function AllocationCard({ data, update }: { data: AppData; update: (fn: (
       )}
       <button className="btn ghost sm mt-s" onClick={() => setHow(!how)}>{how ? <ChevronDown size={13} /> : <ChevronRight size={13} />} How this is calculated</button>
       {how && <ul className="small muted" style={{ margin: '4px 0 0', paddingLeft: 18, lineHeight: 1.6 }}>
-        <li><b>What counts:</b> everything you own: bank, e-wallet and cash accounts are <i>{ASSUMPTIONS.cash.label}</i>; deposits, bonds, funds, stocks, gold, property and crypto by their asset class. Debts are not part of allocation (they are in net worth), and insurance is never counted.</li>
+        <li><b>What counts:</b> everything you own: bank, e-wallet and cash accounts are <i>{ASSUMPTIONS.cash.label}</i>; deposits, bonds, funds, stocks, gold, property and crypto by their asset class; money you lent to people is <i>{ASSUMPTIONS.receivable.label}</i>. Debts are not part of allocation (they are in net worth), and insurance is never counted.</li>
         <li><b>App positions</b> (Pluang, Stockbit, Bitget, Bittime, Alpaca…) are valued at quantity × latest price; US positions × USD/IDR.</li>
         <li><b>Foreign-currency accounts</b> (USD, SGD…) are converted at the current rate.</li>
         <li><b>Always up to date:</b> prices and exchange rates refresh when FinPlan opens and every 15 minutes while it's open (Pluang, then Yahoo Finance through FinPlan's server, or inside Claude through the FinPlan Cloud connector), and whenever you tap Refresh prices. Manual balances change when you edit them or do the monthly update.</li>
