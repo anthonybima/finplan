@@ -424,16 +424,24 @@ export function aiToAccounts(raw: any, d: AppData): AccountRow[] {
 
 const ACCOUNT_HEADERS = ['Account', 'Type', 'Balance', 'Currency', 'Interest %', 'Monthly payment', 'Since', 'Account no.', 'Bank / app', 'Duration (months)'];
 const PORT_HEADERS = ['Symbol', 'Name', 'Qty', 'Lot', 'Avg price', 'Price', 'Currency', 'Asset class', 'Broker', 'Since'];
+// Example rows in the blank template. Rows that still match them on import are skipped: they are not the user's data.
+const ACCOUNT_EXAMPLES: (string | number)[][] = [['BCA Tahapan', 'bank', 15000000, 'IDR', '', '', 2016, '', '', ''], ['GoPay', 'ewallet', 650000, 'IDR', '', '', 2019, '', '', ''], ['Cash wallet', 'cash', 400000, 'IDR', '', '', '', '', '', ''], ['Deposito BCA 3 bulan', 'investment', 25000000, 'IDR', 4.25, '', 2023, '', 'BCA', 3], ['Reksa dana pasar uang', 'investment', 12000000, 'IDR', '', '', 2021, '', '', ''], ['Car loan', 'debt', 42000000, 'IDR', 6.5, 2100000, 2024, '', '', ''], ['Credit card', 'debt', 3200000, 'IDR', 21, '', 2018, '', '', '']];
+const PORT_EXAMPLES: (string | number)[][] = [['BBCA', 'Bank Central Asia', '', 10, 8950, 9100, 'IDR', 'stock', 'stockbit', 2020], ['TLKM', 'Telkom Indonesia', '', 25, 3120, 1980, 'IDR', 'stock', 'stockbit', 2022], ['QQQ', 'Invesco QQQ', 3.5, '', 480.2, 656.1, 'USD', 'stock', 'pluang', 2023], ['BTC', 'Bitcoin', 0.0125, '', 61000, 76050, 'USD', 'crypto', 'bitget', 2021]];
+const exKey = (name: unknown, n: unknown) => `${String(name).trim().toLowerCase()}|${Number(n) || 0}`;
+const ACC_EX = new Set(ACCOUNT_EXAMPLES.map((r) => exKey(r[0], r[2])));
+const PORT_EX = new Set(PORT_EXAMPLES.map((r) => exKey(r[0], r[4])));
+export const isExampleAccount = (name: string, balance: number) => ACC_EX.has(exKey(name, balance));
+export const isExamplePosition = (symbol: string, avgPrice: number) => PORT_EX.has(exKey(symbol, avgPrice));
 const KIND_OUT: Record<AccountKind, string> = { bank: 'bank', ewallet: 'ewallet', cash: 'cash', investment: 'investment', asset: 'asset', debt: 'debt' };
 
 export function accountsSheet(d?: AppData): (string | number)[][] {
   const rows = d ? d.accounts.filter((a) => !a.synced).map((a) => [a.name, KIND_OUT[a.kind], a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance, a.currency || 'IDR', a.interestRate ?? '', a.monthlyPayment ?? '', a.opened ?? '', a.accountNo || (a.ref ?? ''), a.group ?? '', a.tenorMonths ?? ''])
-    : [['BCA Tahapan', 'bank', 15000000, 'IDR', '', '', 2016, '', '', ''], ['GoPay', 'ewallet', 650000, 'IDR', '', '', 2019, '', '', ''], ['Cash wallet', 'cash', 400000, 'IDR', '', '', '', '', '', ''], ['Deposito BCA 3 bulan', 'investment', 25000000, 'IDR', 4.25, '', 2023, '', 'BCA', 3], ['Reksa dana pasar uang', 'investment', 12000000, 'IDR', '', '', 2021, '', '', ''], ['Car loan', 'debt', 42000000, 'IDR', 6.5, 2100000, 2024, '', '', ''], ['Credit card', 'debt', 3200000, 'IDR', 21, '', 2018, '', '', '']];
+    : ACCOUNT_EXAMPLES;
   return [ACCOUNT_HEADERS, ...rows];
 }
 export function portfolioSheet(d?: AppData): (string | number)[][] {
   const rows = d ? d.holdings.map((h) => [h.symbol, h.name, h.market === 'IDX' ? '' : h.qty, h.market === 'IDX' ? h.qty / 100 : '', h.avgPrice, h.price, h.currency, h.assetClass, h.source, h.opened ?? ''])
-    : [['BBCA', 'Bank Central Asia', '', 10, 8950, 9100, 'IDR', 'stock', 'stockbit', 2020], ['TLKM', 'Telkom Indonesia', '', 25, 3120, 1980, 'IDR', 'stock', 'stockbit', 2022], ['QQQ', 'Invesco QQQ', 3.5, '', 480.2, 656.1, 'USD', 'stock', 'pluang', 2023], ['BTC', 'Bitcoin', 0.0125, '', 61000, 76050, 'USD', 'crypto', 'bitget', 2021]];
+    : PORT_EXAMPLES;
   return [PORT_HEADERS, ...rows];
 }
 export const toCSV = (rows: (string | number)[][]) => Papa.unparse(rows.map((r) => r.map((c) => (c === '' || c == null ? '' : c))));

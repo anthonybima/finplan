@@ -11,7 +11,7 @@ import { cleanNo, refOf } from '../lib/accountNo';
 import { CURRENCIES, toIdr } from '../lib/fx';
 import {
   accountsPrompt, accountsSheet, aiToAccounts, applyAccounts, detectKind, gridToAccounts, gridToPortfolio, guessAccountMap, guessPortfolioMap,
-  jsonToTables, portfolioSheet, readGrids, sourceFromGrid, textToGrids, toCSV, workbook, type AccountMap, type AccountRow, type Grid, type PortfolioMap, type TableKind,
+  isExampleAccount, isExamplePosition, jsonToTables, portfolioSheet, readGrids, sourceFromGrid, textToGrids, toCSV, workbook, type AccountMap, type AccountRow, type Grid, type PortfolioMap, type TableKind,
 } from '../lib/dataImport';
 import type { Page } from '../App';
 import { MAIN, portfolioList, selectedPortfolio } from '../lib/portfolios';
@@ -33,7 +33,6 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
   const [portSource, setPortSource] = useState<Source>('manual');
   const [step, setStep] = useState<'input' | 'accounts' | 'portfolio'>('input');
   const [eng, setEng] = useState<Engines | null>(null);
-  const [savedAccts, setSavedAccts] = useState<string | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
   const ctl = useRef<AbortController | null>(null);
   useEffect(() => { availableEngines().then(setEng); }, []);
@@ -95,6 +94,10 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
       }
       setTables(ts);
       // de-duplicate account rows by name (last one wins)
+      // rows still equal to the blank template's examples are not real data: skip them
+      const nEx = accts.length + portRows.length;
+      accts = accts.filter((a) => !isExampleAccount(a.name, a.balance)); portRows = portRows.filter((r) => !isExamplePosition(r.symbol, r.avgPrice));
+      if (accts.length + portRows.length < nEx) warns.push(`Skipped ${nEx - accts.length - portRows.length} example row(s) from the template.`);
       const byName = new Map<string, AccountRow>(); for (const a of accts) byName.set(a.name.toLowerCase(), a);
       setAcct([...byName.values()]);
       setPort(portRows.length ? { engine: 'file', broker: src, rows: portRows, warnings: warns } : null);
@@ -124,7 +127,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
     update((d) => { const pf = selectedPortfolio(d.settings); const r = applyAccounts(d, rows, pf !== 'all' && pf !== MAIN ? pf : undefined); need = r.needBalance; msg = `${r.updated} updated, ${r.added} added${pf !== 'all' && r.added ? ` to ${portfolioList(d.settings).find((p) => p.id === pf)?.name}` : ''}${r.insured ? `, ${r.insured} to Insurance` : ''}`; return r.data; });
     setTimeout(() => {
       toast(`Accounts saved: ${msg}${need.length ? ` · ${need.length} need a balance` : ''}`);
-      if (port) { setSavedAccts(msg); setStep('portfolio'); } else { onClose(); if (need.length) onNeedBalances?.(need); }
+      onClose(); if (need.length) onNeedBalances?.(need); // portfolio positions are opt-in (button below), never saved after accounts
     }, 0);
   };
 
@@ -180,7 +183,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
         {step === 'accounts' && (
           <>
             <div className="row small muted" style={{ marginBottom: 8 }}>
-              <span>{acct.length} account{acct.length === 1 ? '' : 's'} found{port ? ` · ${port.rows.length} portfolio positions next` : ''}</span>
+              <span>{acct.length} account{acct.length === 1 ? '' : 's'} found{port ? ` · ${port.rows.length} portfolio positions in the file (not saved unless you review them)` : ''}</span>
               <span className="grow" />
               <button className="btn sm ghost" onClick={() => setStep('input')}>← Back</button>
             </div>
@@ -236,8 +239,8 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
                   <b>{acct.filter((a) => a.include && a.match !== 'new').length}</b> to update · <b>{acct.filter((a) => a.include && a.match === 'new').length}</b> new · net {money(sumIDR)}
                   <div className="muted">Matched by account number, then name. Debts are saved as amounts owed. Foreign currencies (USD, SGD…) are kept in their currency and counted at the live rate; USD is converted at Rp {data.settings.usdIdr.toLocaleString('id-ID')}. Synced app accounts (Bitget, Pluang…) are never overwritten.</div>
                 </div>
-                {port && <button className="btn" onClick={() => setStep('portfolio')}>Skip <ArrowRight size={14} /></button>}
-                <button className="btn primary" onClick={saveAccounts}><Check size={15} /> Save accounts{port ? ' & continue' : ''}</button>
+                {port && <button className="btn" onClick={() => setStep('portfolio')}>Review {port.rows.length} portfolio positions instead <ArrowRight size={14} /></button>}
+                <button className="btn primary" onClick={saveAccounts}><Check size={15} /> Save accounts</button>
               </div>
             </div>
           </>
@@ -245,8 +248,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
 
         {step === 'portfolio' && port && (
           <>
-            {savedAccts && <div className="banner small" style={{ marginBottom: 8 }}><Check size={15} color="var(--good)" /> Accounts saved ({savedAccts}). Now check the portfolio.</div>}
-            <PortfolioReview data={data} update={update} result={port} target0={portSource} onBack={acct.length && !savedAccts ? () => setStep('accounts') : () => setStep('input')} onSaved={onClose} />
+            <PortfolioReview data={data} update={update} result={port} target0={portSource} onBack={acct.length ? () => setStep('accounts') : () => setStep('input')} onSaved={onClose} />
           </>
         )}
       </div>
