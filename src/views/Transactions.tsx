@@ -1,14 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
 import { useIntent } from '../lib/intent';
-import { Download, FileText, FileUp, Plus, Search, Trash2, ArrowDownLeft, ArrowUpRight, Repeat } from 'lucide-react';
+import { Camera, Download, FileText, FileUp, Plus, Search, Trash2, ArrowDownLeft, ArrowUpRight, Repeat } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { AppData, Txn, TxnType } from '../lib/types';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../lib/types';
 import { fmtDate, money, today } from '../lib/format';
 import { uid } from '../lib/store';
-import { wantsDraft } from '../lib/incomeSplit';
-import { convert, dedupe, exportTxnsCSV, guessMapping, readFile, type Mapping, type Sheet } from '../lib/importer';
+import { addedMessage, convert, dedupe, exportTxnsCSV, guessMapping, readFile, withTxns, type Mapping, type Sheet } from '../lib/importer';
 import StatementImport from '../components/StatementImport';
+import ReceiptScan from '../components/ReceiptScan';
 import { selectedPortfolio } from '../lib/portfolios';
 import { Card, Field, Modal, MoneyInput, Seg, toast } from '../components/ui';
 
@@ -20,8 +20,9 @@ export default function Transactions({ data, update }: ViewProps) {
   const [edit, setEdit] = useState<Txn | null | 'new'>(null);
   const [importing, setImporting] = useState(false);
   const [stmt, setStmt] = useState(false);
+  const [scan, setScan] = useState(false);
   const [limit, setLimit] = useState(100);
-  useIntent(['txnSearch'], (i) => { if (i.t === 'txnSearch') { setQ(i.q); setMonth('all'); setType('all'); setCat('all'); } }); // from the spotlight search
+  useIntent(['txnSearch', 'txnScan'], (i) => { if (i.t === 'txnSearch') { setQ(i.q); setMonth('all'); setType('all'); setCat('all'); } else if (i.t === 'txnScan') setScan(true); }); // from the spotlight search
 
   const months = useMemo(() => [...new Set(data.txns.map((t) => t.date.slice(0, 7)))].sort().reverse(), [data.txns]);
   const cats = useMemo(() => [...new Set(data.txns.map((t) => t.category))].sort(), [data.txns]);
@@ -35,8 +36,9 @@ export default function Transactions({ data, update }: ViewProps) {
   return (
     <>
       <div className="page-head">
-        <div><h1>Transactions</h1><div className="sub">{data.txns.length} records · import from bank / e-wallet apps or add manually</div></div>
+        <div><h1>Transactions</h1><div className="sub">{data.txns.length} records · import from bank / e-wallet apps, scan a receipt or add manually</div></div>
         <div className="row">
+          <button className="btn" onClick={() => setScan(true)}><Camera size={16} /> Scan receipt</button>
           <button className="btn" onClick={() => setImporting(true)}><FileUp size={16} /> Import CSV / Excel</button>
           <button className="btn" onClick={() => setStmt(true)}><FileText size={16} /> Import e-statement (PDF)</button>
           <button className="btn hide-m" onClick={() => exportTxnsCSV(list, acct)}><Download size={16} /> Export</button>
@@ -69,7 +71,7 @@ export default function Transactions({ data, update }: ViewProps) {
               </div>
               <div className="grow">
                 <div className="title">{t.note || t.category}</div>
-                <div className="small muted">{fmtDate(t.date)} · {t.category} · {acct(t.account)}{t.source !== 'manual' ? ' · imported' : ''}</div>
+                <div className="small muted">{fmtDate(t.date)} · {t.category} · {acct(t.account)}{t.source === 'receipt' ? ' · scanned' : t.source !== 'manual' ? ' · imported' : ''}</div>
               </div>
               <div className={`amt ${t.type === 'income' ? 'pos' : ''}`}>{t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}{money(t.amount)}</div>
             </div>
@@ -80,6 +82,7 @@ export default function Transactions({ data, update }: ViewProps) {
       </Card>
       {edit && <TxnModal data={data} update={update} txn={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
       {stmt && <StatementImport data={data} update={update} portfolio={selectedPortfolio(data.settings)} onClose={() => setStmt(false)} />}
+      {scan && <ReceiptScan data={data} update={update} onClose={() => setScan(false)} />}
       {importing && <ImportModal data={data} update={update} onClose={() => setImporting(false)} />}
     </>
   );
@@ -91,8 +94,8 @@ export function TxnModal({ data, update, txn, onClose }: { data: AppData; update
   const catList = t.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   const save = () => {
     if (!t.amount) return toast('Enter an amount');
-    update((d) => ({ ...d, txns: txn ? d.txns.map((x) => (x.id === t.id ? t : x)) : [t, ...d.txns] }));
-    toast(txn ? 'Saved' : wantsDraft(data.settings, t) ? 'Transaction added · income split draft ready (Portfolio → Income split)' : 'Transaction added'); onClose();
+    update((d) => (txn ? { ...d, txns: d.txns.map((x) => (x.id === t.id ? t : x)) } : withTxns(d, [t])));
+    toast(txn ? 'Saved' : addedMessage(data.settings, [t])); onClose();
   };
   return (
     <Modal title={txn ? 'Edit transaction' : 'Add transaction'} onClose={onClose}>
@@ -139,7 +142,7 @@ export function ImportModal({ data, update, onClose, onDone }: { data: AppData; 
   );
   const doImport = () => {
     if (!result) return;
-    update((d) => ({ ...d, txns: [...result.fresh, ...d.txns] }));
+    update((d) => withTxns(d, result.fresh));
     toast(`Imported ${result.fresh.length} transactions`);
     onDone?.(result.fresh.length); onClose();
   };

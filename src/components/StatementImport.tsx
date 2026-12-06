@@ -3,7 +3,7 @@ import { FileUp, Sparkles, Check, X, Lock } from 'lucide-react';
 import { Modal, Field, toast } from './ui';
 import type { Account, AccountKind, AppData, Txn } from '../lib/types';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../lib/types';
-import { autoCategory } from '../lib/importer';
+import { autoCategory, withTxns } from '../lib/importer';
 import { assess, aiPrompt, detectStatement, flatPages, fromAI, isDuplicate, last4, parseAccounts, parseStatement, statementDate, sums, type AccKind, type StAccount, type StDetection, type StRow } from '../lib/estatement';
 import { ACC_KINDS, defaultAccountName, matchStAccount, upsertAccount } from '../lib/statementAccounts';
 import { PdfPasswordError, pdfText } from '../lib/pdfText';
@@ -112,7 +112,7 @@ export default function StatementImport({ data, update, onClose, portfolio = 'al
           const own = d.accounts.find((a) => a.id === id), owner = det.holder && !own?.owner ? cleanAccountName(det.holder) : undefined; // an account without an owner gets the statement's holder
           ({ d, id } = upsertAccount(d, { id: id || undefined, name: i.name.trim() || tag(det), kind: i.kind, currency: ccy, amount: closeBal, asOf, accountNo: det.accountNo, owner, ...(id ? {} : { group: det.bank !== 'Unknown' ? det.bank : undefined, portfolio: portfolio !== 'all' && portfolio !== MAIN ? portfolio : undefined }) }));
           const txns: Txn[] = noTxn(det) ? [] : i.rows.filter((x) => x.inc).map(({ r, cat }) => ({ id: uid(), date: r.date, amount: r.amount, type: r.direction === 'in' ? 'income' : 'expense', category: cat, account: id, note: r.description, source: 'estatement' }));
-          d = { ...d, txns: [...txns, ...d.txns] };
+          d = withTxns(d, txns);
         }
         for (const r of i.accts.filter((x) => x.inc)) {
           const k = ACC_KINDS[r.kind], a = r.a;

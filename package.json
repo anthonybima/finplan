@@ -50,7 +50,10 @@
     "@capacitor/core": "^7.0.0",
     "pdfjs-dist": "^6.5.438",
     "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9"
+    "jspdf-autotable": "^5.0.9",
+    "tesseract.js": "^7.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/ind": "^1.0.0"
   },
   "devDependencies": {
     "vite": "^5.4.21",

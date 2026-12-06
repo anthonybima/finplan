@@ -94,9 +94,9 @@ ipcMain.handle('secret-set', (_e, key, value) => {
 });
 
 app.whenReady().then(() => {
-  // Deny camera/mic/location/notifications/etc. FinPlan needs none of them.
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // Deny location/notifications/etc.; allow only the camera for receipt scanning (the page asks for video only).
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media')); // camera only (receipt scan); everything else denied
+  session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
   // Strict CSP for the bundled app
   session.defaultSession.webRequest.onHeadersReceived((d, cb) => {
     if (!d.url.startsWith('file://')) return cb({ responseHeaders: d.responseHeaders });

@@ -141,17 +141,22 @@ async function b64(b: Blob): Promise<string> {
   let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return btoa(s);
 }
-/** Keep screenshots readable but small: long side ≤ 1800 px, JPEG. */
-async function downscale(f: File): Promise<Blob> {
-  if (!/^image\//.test(f.type)) throw new Error(`${f.name}: use PNG, JPG, WebP or PDF`);
+/** Draw any image source into a JPEG, long side ≤ max. Re-encoding also drops EXIF (camera model, GPS location). */
+export function toJpeg(src: CanvasImageSource, w: number, h: number, max = 1800, q = 0.88): Promise<Blob> {
+  const k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+  return new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Could not read image'))), 'image/jpeg', q));
+}
+/** Keep screenshots readable but small: long side ≤ max px, JPEG. `reencode` always re-encodes (strips EXIF) even when the file is small enough. */
+export async function downscale(f: File | Blob, max = 1800, q = 0.88, reencode = false): Promise<Blob> {
+  const name = (f as File).name || 'image';
+  if (!/^image\//.test(f.type)) throw new Error(`${name}: use PNG, JPG, WebP or PDF`);
   try {
     const bmp = await createImageBitmap(f);
-    const k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
-    if (k === 1 && f.size < 3.5e6 && /png|jpeg|webp|gif/.test(f.type)) return f;
-    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
-    return await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Could not read image'))), 'image/jpeg', 0.88));
-  } catch { if (f.size < 4.5e6) return f; throw new Error(`${f.name} could not be read`); }
+    if (!reencode && Math.max(bmp.width, bmp.height) <= max && f.size < 3.5e6 && /png|jpeg|webp|gif/.test(f.type)) return f;
+    return await toJpeg(bmp, bmp.width, bmp.height, max, q);
+  } catch { if (!reencode && f.size < 4.5e6) return f; throw new Error(`${name} could not be read`); }
 }
 
 async function callAnthropic(prompt: string, files: File[], onProgress?: (s: string) => void, model?: string): Promise<any> {

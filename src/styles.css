@@ -144,6 +144,7 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
   .bottom-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; background: none; border: 0; font-size: 11px; color: var(--muted); padding: 5px 0; cursor: pointer; font-weight: 600; }
   .bottom-nav button.active { color: var(--brand); }
   .fab { display: grid; place-items: center; position: fixed; right: 18px; bottom: calc(78px + env(safe-area-inset-bottom)); width: 54px; height: 54px; border-radius: 50%; background: var(--brand); color: #fff; border: 0; box-shadow: 0 6px 18px rgba(15,118,110,.4); z-index: 41; cursor: pointer; }
+  .fab.alt { bottom: calc(142px + env(safe-area-inset-bottom)); right: 24px; width: 44px; height: 44px; background: var(--card); color: var(--brand); border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
   .sheet-bg { display: block; position: fixed; inset: 0; background: rgba(15,23,42,.4); z-index: 60; }
   .sheet { position: absolute; bottom: 0; left: 0; right: 0; background: var(--card); border-radius: 18px 18px 0 0; padding: 14px 12px calc(14px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .sheet button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 6px; border: 0; background: var(--bg); border-radius: 12px; font-weight: 600; font-size: 13px; cursor: pointer; }
@@ -195,6 +196,7 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
   .bottom-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; background: none; border: 0; font-size: 11px; color: var(--muted); padding: 5px 0; cursor: pointer; font-weight: 600; }
   .bottom-nav button.active { color: var(--brand); }
   .fab { display: grid; place-items: center; position: fixed; right: 18px; bottom: calc(78px + env(safe-area-inset-bottom)); width: 54px; height: 54px; border-radius: 50%; background: var(--brand); color: #fff; border: 0; box-shadow: 0 6px 18px rgba(15,118,110,.4); z-index: 41; cursor: pointer; }
+  .fab.alt { bottom: calc(142px + env(safe-area-inset-bottom)); right: 24px; width: 44px; height: 44px; background: var(--card); color: var(--brand); border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
   .sheet-bg { display: block; position: fixed; inset: 0; background: rgba(15,23,42,.4); z-index: 60; }
   .sheet { position: absolute; bottom: 0; left: 0; right: 0; background: var(--card); border-radius: 18px 18px 0 0; padding: 14px 12px calc(14px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .sheet button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 6px; border: 0; background: var(--bg); border-radius: 12px; font-weight: 600; font-size: 13px; cursor: pointer; }

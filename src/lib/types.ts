@@ -8,7 +8,7 @@ export interface Txn {
   category: string;
   account: string; // account id
   note: string;
-  source: 'manual' | 'import' | 'estatement';
+  source: 'manual' | 'import' | 'estatement' | 'receipt';
 }
 
 export type AccountKind = 'cash' | 'bank' | 'ewallet' | 'investment' | 'asset' | 'debt' | 'receivable';

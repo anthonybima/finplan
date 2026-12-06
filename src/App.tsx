@@ -2,7 +2,7 @@ import { serverMode } from './lib/serverCloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
-  Activity, Search,
+  Activity, Search, Camera,
 } from 'lucide-react';
 import { useAppData } from './lib/store';
 import type { Session } from './lib/auth';
@@ -196,6 +196,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
       case 'addLoanTo': go('wealth'); sendIntent({ t: 'newAccount', loan: 'to' }); break;
       case 'addLoanFrom': go('wealth'); sendIntent({ t: 'newAccount', loan: 'from' }); break;
       case 'addTxn': setQuickAdd(true); break;
+      case 'scanReceipt': go('txns'); sendIntent({ t: 'txnScan' }); break;
       case 'import': setImportOpen('auto'); break;
       case 'estatement': go('wealth'); sendIntent({ t: 'wealthDo', what: 'estatement' }); break;
       case 'newPortfolio': go('wealth'); sendIntent({ t: 'wealthDo', what: 'newPortfolio' }); break;
@@ -267,6 +268,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         {views[page]}
       </main>
 
+      {page === 'txns' && <button className="fab alt" onClick={() => sendIntent({ t: 'txnScan' })} aria-label="Scan receipt"><Camera size={22} /></button>}
       {page !== 'ask' && <button className="fab" onClick={() => setQuickAdd(true)} aria-label="Add transaction"><Plus size={26} /></button>}
       <nav className="bottom-nav">
         {MOBILE.map((id) => { const n = NAV.find((x) => x.id === id)!; return (

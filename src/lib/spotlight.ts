@@ -16,7 +16,7 @@ import { isLoan, counterpartyOf, directionOf } from './loans';
 
 export type Group = 'Recent' | 'Pages' | 'Actions' | 'Accounts' | 'Holdings' | 'Goals' | 'Transactions' | 'Markets';
 export const GROUP_ORDER: Group[] = ['Recent', 'Pages', 'Actions', 'Accounts', 'Holdings', 'Goals', 'Transactions', 'Markets'];
-export type DoKind = 'addAccount' | 'addLoanTo' | 'addLoanFrom' | 'addTxn' | 'import' | 'estatement' | 'monthly' | 'refreshPrices' | 'syncPluang' | 'newPortfolio' | 'askClaude' | 'phoneView' | 'lock' | 'signOut';
+export type DoKind = 'addAccount' | 'addLoanTo' | 'addLoanFrom' | 'addTxn' | 'scanReceipt' | 'import' | 'estatement' | 'monthly' | 'refreshPrices' | 'syncPluang' | 'newPortfolio' | 'askClaude' | 'phoneView' | 'lock' | 'signOut';
 /** What Enter does. */
 export type Act =
   | { t: 'page'; page: Page; tab?: string }
@@ -118,6 +118,7 @@ const ACTIONS: { what: DoKind; label: string; words: string }[] = [
   { what: 'addLoanTo', label: 'Add loan to someone (piutang)', words: 'lend lent pinjamkan piutang loan given' },
   { what: 'addLoanFrom', label: 'Add loan from someone (utang)', words: 'borrow borrowed utang hutang pinjam loan' },
   { what: 'addTxn', label: 'Add transaction', words: 'new tambah transaksi expense income pengeluaran' },
+  { what: 'scanReceipt', label: 'Scan receipt / invoice', words: 'camera foto photo struk nota faktur kwitansi bill ocr kamera scan' },
   { what: 'import', label: 'Import data', words: 'csv excel xlsx upload impor' },
   { what: 'estatement', label: 'Import e-statement', words: 'pdf mutasi rekening koran statement' },
   { what: 'monthly', label: 'Monthly update: enter balances', words: 'update saldo balances bulanan reminder' },

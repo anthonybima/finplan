@@ -13,6 +13,7 @@ export type Intent =
   | { t: 'newAccount'; kind?: AccountKind; loan?: 'from' | 'to' }              // Portfolio: add form (a loan form for `loan`)
   | { t: 'wealthTab'; tab: string }                                           // Portfolio: show this tab
   | { t: 'wealthDo'; what: 'estatement' | 'newPortfolio' }                    // Portfolio: open the e-statement import / the new-portfolio form
+  | { t: 'txnScan' }                                                          // Transactions: open Scan receipt
   | { t: 'txnSearch'; q: string }                                             // Transactions: prefill the search box
   | { t: 'market'; symbol: string };                                          // Markets: open this symbol
 

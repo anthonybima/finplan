@@ -4,7 +4,7 @@ self.addEventListener('install', (e) => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || /^\/(api|oauth|mcp)(\/|$)|^\/\.well-known\//.test(url.pathname)) return; // never cache news/API calls, FinPlan Cloud or its sign-in
+  if (e.request.method !== 'GET' || url.origin !== location.origin || /^\/(api|oauth|mcp)(\/|$)|^\/\.well-known\//.test(url.pathname) || /\/ocr\//.test(url.pathname)) return; // never cache news/API calls, FinPlan Cloud or its sign-in, or the 12 MB on-device OCR files
   e.respondWith(
     fetch(e.request).then((res) => {
       const copy = res.clone();

@@ -213,14 +213,14 @@ export function PortfolioReview({ data, update, result: res, target0, onBack, on
   );
 }
 
-export function NumIn({ v, on, ph }: { v: number; on: (n: number) => void; ph?: string }) {
+export function NumIn({ v, on, ph, w = 96 }: { v: number; on: (n: number) => void; ph?: string; w?: number }) {
   const [s, setS] = useState(v ? String(v) : '');
   useEffect(() => { if (Number(s.replace(',', '.')) !== v) setS(v ? String(v) : ''); }, [v]);
-  return <input className="input" inputMode="decimal" value={s} placeholder={ph} style={{ width: 96, textAlign: 'right' }}
+  return <input className="input" inputMode="decimal" value={s} placeholder={ph} style={{ width: w, textAlign: 'right' }}
     onChange={(e) => { setS(e.target.value); const n = Number(e.target.value.replace(/\s/g, '').replace(',', '.')); on(isFinite(n) ? n : 0); }} />;
 }
 
-function Thumb({ f, onRemove }: { f: File; onRemove: () => void }) {
+export function Thumb({ f, onRemove }: { f: File; onRemove: () => void }) {
   const [url, setUrl] = useState('');
   useEffect(() => { if (!/^image\//.test(f.type)) return; const u = URL.createObjectURL(f); setUrl(u); return () => URL.revokeObjectURL(u); }, [f]);
   return (

@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import type { CategoryRule, Txn, TxnType } from './types';
+import type { AppData, CategoryRule, Settings, Txn, TxnType } from './types';
+import { wantsDraft } from './incomeSplit';
 import { parseAmount, parseDate, today } from './format';
 import { uid } from './store';
 import { downloadText } from './holdings';
@@ -110,6 +111,11 @@ export function convert(sheet: Sheet, m: Mapping, accountId: string, rules: Cate
   }
   return { txns: out, skipped };
 }
+
+/** New transactions go to the top of the list (the one place every way of adding them goes through). */
+export const withTxns = (d: AppData, txns: Txn[]): AppData => ({ ...d, txns: [...txns, ...d.txns] });
+/** Toast after adding: says so when an income split draft was prepared (Portfolio → Income split). */
+export const addedMessage = (s: Settings, txns: Txn[], msg = 'Transaction added') => (txns.some((t) => wantsDraft(s, t)) ? `${msg} · income split draft ready (Portfolio → Income split)` : msg);
 
 export const txnKey = (t: Txn) => `${t.date}|${t.type}|${Math.round(t.amount)}|${t.note.toLowerCase().slice(0, 40)}`;
 
