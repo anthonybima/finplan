@@ -1,0 +1,1 @@
+import{d as r,t as n,s as p,p as x,a as c}from"./index-eN8RsGuG.js";function i(t,o){if(t==="exportTxnsXlsx")return r(n(o,[...o.txns].sort((a,l)=>l.date.localeCompare(a.date)),null),"xlsx");const s=p(o.settings),e=x(o,s);return r(c(e,null,s,e.accounts),t==="exportPortfolioPdf"?"pdf":"xlsx")}export{i as exportDo};
