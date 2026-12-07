@@ -1,5 +1,5 @@
 /** Excel and PDF files of the SPT Tahunan draft (lib/spt.ts). The libraries are loaded only when a file is made. */
-import { downloadText } from './holdings';
+import { addAoaSheet, loadPdfLibs, saveFile } from './tableExport';
 import { money, today } from './format';
 import { DISCLAIMER, PTKP_STATUS, WATERMARK, sptFileName, type SptResult } from './spt';
 
@@ -64,16 +64,7 @@ export async function sptWorkbook(r: SptResult): Promise<Uint8Array> {
   const RP = '#,##0';
   const wb = XLSX.utils.book_new();
   /** rows → sheet with column widths; `rupiah` columns (all when omitted) get the rupiah number format */
-  const add = (name: string, aoa: Cell[][], widths: number[], rupiah?: number[]) => {
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = widths.map((wch) => ({ wch }));
-    for (const [k, c] of Object.entries(ws)) {
-      if (k[0] === '!' || typeof (c as any).v !== 'number') continue;
-      if (!rupiah || rupiah.includes(XLSX.utils.decode_cell(k).c)) (c as any).z = RP;
-    }
-    XLSX.utils.book_append_sheet(wb, ws, name);
-    return ws;
-  };
+  const add = (name: string, aoa: Cell[][], widths: number[], rupiah?: number[]) => addAoaSheet(XLSX, wb, name, aoa, widths, RP, rupiah); // rupiah columns (all when omitted) get the number format
   add('Induk', [
     [DISCLAIMER], [`SPT TAHUNAN PPh ORANG PRIBADI — TAHUN PAJAK ${r.year}`], [stamp()], [],
     ['IDENTITAS'], ...sptInduk(r), [],
@@ -99,7 +90,7 @@ const rp = (v: Cell) => (typeof v === 'number' ? money(v).replace(/\u00a0/g, ' '
 const plain = (row: Cell[], nums: number[]) => row.map((v, i) => (nums.includes(i) ? rp(v) : String(v)));
 
 export async function sptPdf(r: SptResult): Promise<Uint8Array> {
-  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const { jsPDF, autoTable } = await loadPdfLibs();
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   const W = 210, H = 297, M = 10;
   let y = M + 4;
@@ -138,9 +129,9 @@ export async function sptPdf(r: SptResult): Promise<Uint8Array> {
   return new Uint8Array(doc.output('arraybuffer'));
 }
 
-/** Make the file and save it (Blob + link on the website, the viewer's downloads in the single-file build: holdings.downloadText). */
+/** Make the file and save it (lib/tableExport.saveFile). */
 export async function downloadSpt(r: SptResult, kind: 'xlsx' | 'pdf') {
   const name = sptFileName(r, kind);
-  await downloadText(name, kind === 'xlsx' ? await sptWorkbook(r) : await sptPdf(r), kind === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf');
+  await saveFile(name, kind === 'xlsx' ? await sptWorkbook(r) : await sptPdf(r), kind);
   return name;
 }

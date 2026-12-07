@@ -11,6 +11,9 @@ import StatementImport from '../components/StatementImport';
 import ReceiptScan from '../components/ReceiptScan';
 import { selectedPortfolio } from '../lib/portfolios';
 import { Card, Field, Modal, MoneyInput, Seg, toast } from '../components/ui';
+import { useSelection } from '../lib/useSelection';
+import { exportActions, PickModal, SelBox, SelectionBar, SelScope, TableTools, type BarAction } from '../components/SelectionBar';
+import { txnsSpec } from '../lib/tableSpecs';
 
 export default function Transactions({ data, update }: ViewProps) {
   const [q, setQ] = useState('');
@@ -31,6 +34,21 @@ export default function Transactions({ data, update }: ViewProps) {
     .filter((t) => (month === 'all' || t.date.startsWith(month)) && (type === 'all' || t.type === type) && (cat === 'all' || t.category === cat)
       && (!q || (t.note + ' ' + t.category).toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => b.date.localeCompare(a.date)), [data.txns, q, month, type, cat]);
+  const sel = useSelection(useMemo(() => list.map((t) => t.id), [list]));
+  const [ask, setAsk] = useState<null | 'category' | 'account'>(null);
+  const filterNote = [month !== 'all' && month, type !== 'all' && type, cat !== 'all' && cat, q && `“${q}”`].filter(Boolean).join(' · ');
+  const build = (ids: Set<string> | null) => txnsSpec(data, list, ids, filterNote);
+  const patch = (p: Partial<Txn>, msg: string) => { const ids = new Set(sel.selected); update((d) => ({ ...d, txns: d.txns.map((t) => (ids.has(t.id) ? { ...t, ...p } : t)) })); toast(`${msg}: ${ids.size} transaction${ids.size === 1 ? '' : 's'} ✓`); };
+  const delSel = () => {
+    if (!confirm(`Delete ${sel.count} transaction${sel.count === 1 ? '' : 's'}? This cannot be undone.`)) return;
+    const ids = new Set(sel.selected); update((d) => ({ ...d, txns: d.txns.filter((t) => !ids.has(t.id)) })); toast(`Deleted ${ids.size} transaction${ids.size === 1 ? '' : 's'}`); sel.clear();
+  };
+  const actions: BarAction[] = [
+    { key: 'cat', label: 'Set category…', onClick: () => setAsk('category') },
+    { key: 'acct', label: 'Set account…', onClick: () => setAsk('account') },
+    ...exportActions(sel, build),
+    { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: delSel },
+  ];
   const totals = list.reduce((s, t) => { if (t.type === 'income') s.in += t.amount; else if (t.type === 'expense') s.out += t.amount; return s; }, { in: 0, out: 0 });
 
   return (
@@ -62,10 +80,15 @@ export default function Transactions({ data, update }: ViewProps) {
         <div className="row small" style={{ marginBottom: 6 }}>
           <span className="pill good">In {money(totals.in)}</span><span className="pill bad">Out {money(totals.out)}</span>
           <span className="pill">Net {money(totals.in - totals.out)}</span>
+          <span className="grow" /><TableTools sel={sel} build={build} />
         </div>
+        <SelScope sel={sel}>
+        <SelectionBar sel={sel} noun="Transactions" actions={actions} />
+        {list.length > 0 && <label className="small row sel-col-head" style={{ gap: 8, alignItems: 'center', padding: '4px 4px' }}><span className="sel-col"><input type="checkbox" className="sel-box" aria-label="Select all transactions" ref={(el) => { if (el) el.indeterminate = sel.some; }} checked={sel.all} onChange={() => sel.toggleAll()} /></span><span className="muted sel-col">Select all {list.length}</span></label>}
         <div className="list">
           {list.slice(0, limit).map((t) => (
-            <div key={t.id} className="item" style={{ cursor: 'pointer' }} onClick={() => setEdit(t)}>
+            <div key={t.id} className={`item ${sel.isSel(t.id) ? 'picked' : ''}`} style={{ cursor: 'pointer' }} onClick={() => setEdit(t)} {...sel.press(t.id)}>
+              <span className="sel-col"><SelBox sel={sel} id={t.id} label={t.note || t.category} /></span>
               <div className="ico" style={t.type === 'income' ? { background: 'var(--good-soft)', color: 'var(--good)' } : undefined}>
                 {t.type === 'income' ? <ArrowDownLeft size={18} /> : t.type === 'transfer' ? <Repeat size={16} /> : <ArrowUpRight size={18} />}
               </div>
@@ -79,7 +102,10 @@ export default function Transactions({ data, update }: ViewProps) {
           {!list.length && <div className="empty">No transactions match. Import a statement or add one.</div>}
           {list.length > limit && <button className="btn mt" onClick={() => setLimit(limit + 200)}>Show more ({list.length - limit})</button>}
         </div>
+        </SelScope>
       </Card>
+      {ask === 'category' && <PickModal title="Set category" label="Category" options={[...new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES, ...cats])].map((c) => [c, c])} initial="Other" confirm="Set category" onClose={() => setAsk(null)} onApply={(c) => patch({ category: c }, `Category “${c}”`)} />}
+      {ask === 'account' && <PickModal title="Set account" label="Account" options={data.accounts.map((a) => [a.id, a.name])} confirm="Set account" onClose={() => setAsk(null)} onApply={(id) => patch({ account: id }, `Account “${acct(id)}”`)} />}
       {edit && <TxnModal data={data} update={update} txn={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
       {stmt && <StatementImport data={data} update={update} portfolio={selectedPortfolio(data.settings)} onClose={() => setStmt(false)} />}
       {scan && <ReceiptScan data={data} update={update} onClose={() => setScan(false)} />}

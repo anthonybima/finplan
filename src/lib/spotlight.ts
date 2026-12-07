@@ -16,7 +16,7 @@ import { isLoan, counterpartyOf, directionOf } from './loans';
 
 export type Group = 'Recent' | 'Pages' | 'Actions' | 'Accounts' | 'Holdings' | 'Goals' | 'Transactions' | 'Markets';
 export const GROUP_ORDER: Group[] = ['Recent', 'Pages', 'Actions', 'Accounts', 'Holdings', 'Goals', 'Transactions', 'Markets'];
-export type DoKind = 'addAccount' | 'addLoanTo' | 'addLoanFrom' | 'addTxn' | 'scanReceipt' | 'import' | 'estatement' | 'monthly' | 'refreshPrices' | 'syncPluang' | 'newPortfolio' | 'askClaude' | 'phoneView' | 'lock' | 'signOut';
+export type DoKind = 'addAccount' | 'addLoanTo' | 'addLoanFrom' | 'addTxn' | 'scanReceipt' | 'import' | 'estatement' | 'monthly' | 'refreshPrices' | 'syncPluang' | 'newPortfolio' | 'exportPortfolioXlsx' | 'exportPortfolioPdf' | 'exportTxnsXlsx' | 'askClaude' | 'phoneView' | 'lock' | 'signOut';
 /** What Enter does. */
 export type Act =
   | { t: 'page'; page: Page; tab?: string }
@@ -125,6 +125,9 @@ const ACTIONS: { what: DoKind; label: string; words: string }[] = [
   { what: 'refreshPrices', label: 'Refresh prices', words: 'live quotes harga kurs rates' },
   { what: 'syncPluang', label: 'Sync Pluang', words: 'pluang portfolio sinkron' },
   { what: 'newPortfolio', label: 'New portfolio', words: 'create buat portofolio' },
+  { what: 'exportPortfolioXlsx', label: 'Export portfolio to Excel', words: 'download accounts xlsx spreadsheet ekspor unduh portofolio' },
+  { what: 'exportPortfolioPdf', label: 'Export portfolio to PDF', words: 'download accounts print ekspor unduh portofolio' },
+  { what: 'exportTxnsXlsx', label: 'Export transactions to Excel', words: 'download xlsx spreadsheet ekspor unduh transaksi' },
   { what: 'askClaude', label: 'Ask Claude', words: 'ai chat tanya' },
   { what: 'phoneView', label: 'Toggle phone view', words: 'mobile desktop layout tampilan' },
   { what: 'lock', label: 'Lock', words: 'kunci' },

@@ -48,7 +48,7 @@ function CurrencyCard({ data }: { data: ViewProps['data'] }) {
   if (!rows.length) return null;
   const net = rows.reduce((s, r) => s + r.netIdr, 0);
   return (
-    <Card title="Portfolio by currency" className="mt" action={<span className="small"><b>{money(net)}</b> · ≈ <b>{usdOf(data.settings, net)}</b></span>}>
+    <Card title="Portfolio by currency" className="mt" action={<span className="row" style={{ gap: 10, alignItems: 'center' }}><span className="small"><b>{money(net)}</b> · ≈ <b>{usdOf(data.settings, net)}</b></span><ExportMenu build={() => currencySpec(data)} /></span>}>
       <div className="scroll-x"><table className="table">
         <thead><tr><th>Currency</th><th className="r">Amount</th><th className="r">In rupiah</th><th className="r">In US$</th><th className="r hide-m">Share of assets</th></tr></thead>
         <tbody>{rows.map((r) => (
@@ -79,7 +79,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
     setBusy(false);
   };
   return (
-    <Card title="Exchange rates" className="mt" action={<button className="btn sm" disabled={busy} onClick={refresh}>{busy ? 'Updating…' : 'Update rates'}</button>}>
+    <Card title="Exchange rates" className="mt" action={<span className="row" style={{ gap: 6 }}><ExportMenu build={() => ratesSpec(data)} /><button className="btn sm" disabled={busy} onClick={refresh}>{busy ? 'Updating…' : 'Update rates'}</button></span>}>
       <div className="small muted" style={{ marginTop: -6, marginBottom: 8 }}>Foreign-currency accounts are counted in rupiah at these rates. Type your bank's rate to override.</div>
       <div className="rates-row">
         {used.map((c) => { const ri = rateInfo(data.settings, c); const n = data.accounts.filter((a) => a.currency === c);
@@ -94,6 +94,9 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
   );
 }
 import { Table2 } from 'lucide-react';
+import { useSelection } from '../lib/useSelection';
+import { exportActions, ExportMenu, PickModal, SelBox, SelectionBar, SelHead, SelScope, TableTools, type BarAction } from '../components/SelectionBar';
+import { accountsSpec, currencySpec, holdingsSpec, ratesSpec, yearSpec } from '../lib/tableSpecs';
 import StatementImport from '../components/StatementImport';
 import { MAIN, ownerData, ownerList, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
 export { groupOf };
@@ -285,6 +288,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const [reveal, setRevealS] = useState(() => { try { return localStorage.getItem('finplan.hideNumbers') !== '1'; } catch { return true; } });
   const setReveal = (f: (v: boolean) => boolean) => setRevealS((v) => { const n = f(v); try { localStorage.setItem('finplan.hideNumbers', n ? '0' : '1'); } catch { /* */ } return n; });
   const [bulkEdit, setBulkEdit] = useState(false);
+  const [bulkIds, setBulkIds] = useState<string[]>(); // Bulk edit opened from the table selection: only those accounts
   const open = (a: Account) => (a.synced ? go('connections') : setEdit(a));
   const newLoan = (d: Direction) => setEdit({ draft: loanDraft(d, cur === 'all' ? undefined : cur === MAIN ? undefined : cur), preset: true });
   // from the spotlight search: open an account / the loan form, or show a tab (a view that hides the account first shows everything)
@@ -312,7 +316,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
             {menu && <div className="menu" onClick={() => setMenu(false)}>
               <button onClick={() => openImport?.('auto')}><Upload size={15} /> Import data</button>
               <button onClick={() => setStmt(true)}><FileText size={15} /> Import e-statement</button>
-              <button onClick={() => setBulkEdit(true)}><Table2 size={15} /> Bulk edit</button>
+              <button onClick={() => { setBulkIds(undefined); setBulkEdit(true); }}><Table2 size={15} /> Bulk edit</button>
               <button onClick={() => setGroupEdit('')}><FolderTree size={15} /> Groups</button>
               <button onClick={() => setReveal((v) => !v)}>{reveal ? <EyeOff size={15} /> : <Eye size={15} />} {reveal ? 'Hide account numbers' : 'Show account numbers'}</button>
               <button onClick={() => go('connections')}><Link2 size={15} /> Connect apps</button>
@@ -350,7 +354,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
         <div className="w-missing mt-s"><span className="small"><b>{missing.length}</b> without a balance</span>
           <button className="btn sm primary" onClick={() => enterBalances?.(missing.map((a) => a.id))}>Enter balances</button></div>
       )}
-      {bulkEdit ? <BulkEditAccounts data={data} update={update} onClose={() => setBulkEdit(false)} defaultPortfolio={cur === 'all' ? MAIN : cur} /> : view === 'compact' ? <CompactList data={data} by={by} reveal={reveal} onOpen={open} missing={missing.length} onEnter={() => enterBalances?.(missing.map((a) => a.id))} /> : view === 'table' ? <WealthTable data={data} by={by} reveal={reveal} onEdit={open} setAccountYear={setAccountYear} setHoldingYear={setHoldingYear} /> : by !== 'type' ? (
+      {bulkEdit ? <BulkEditAccounts data={data} update={update} only={bulkIds} onClose={() => { setBulkEdit(false); setBulkIds(undefined); }} defaultPortfolio={cur === 'all' ? MAIN : cur} /> : view === 'compact' ? <CompactList data={data} by={by} reveal={reveal} onOpen={open} missing={missing.length} onEnter={() => enterBalances?.(missing.map((a) => a.id))} /> : view === 'table' ? <WealthTable data={data} by={by} reveal={reveal} cur={cur} update={update} onBulk={(ids) => { setBulkIds(ids); setBulkEdit(true); }} onEdit={open} setAccountYear={setAccountYear} setHoldingYear={setHoldingYear} /> : by !== 'type' ? (
       <div className="grid g2 mt">
         {cards.map((g) => (
           <Card key={g.name} title={<span className="row" style={{ gap: 6, alignItems: 'center' }}>{g.name}{by === 'bank' && <button className="btn ghost sm icon-only" title={`Edit group ${g.name}`} aria-label={`Edit group ${g.name}`} onClick={() => setGroupEdit(g.name)}><Pencil size={13} /></button>}</span>} action={<b className={g.total < 0 ? 'neg' : ''}>{money(g.total)}</b>}>
@@ -551,19 +555,42 @@ function YearCell({ value, onSave, readOnly, title }: { value?: string; onSave?:
     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setV(value?.slice(0, 4) ?? ''); (e.target as HTMLInputElement).blur(); } }} aria-label="Year opened" title="Year opened / first bought" />;
 }
 
-function WealthTable({ data, by, reveal, onEdit, setAccountYear, setHoldingYear }: { data: ViewProps['data']; by: GroupBy; reveal: boolean; onEdit: (a: Account) => void; setAccountYear: (id: string, y?: string) => void; setHoldingYear: (id: string, y?: string) => void }) {
+function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccountYear, setHoldingYear }: { data: ViewProps['data']; by: GroupBy; reveal: boolean; cur: string; update: ViewProps['update']; onBulk: (ids: string[]) => void; onEdit: (a: Account) => void; setAccountYear: (id: string, y?: string) => void; setHoldingYear: (id: string, y?: string) => void }) {
   const sections = sectionsOf(by, data.accounts);
+  const sel = useSelection(useMemo(() => sections.flatMap((g) => g.list.map((a) => a.id)), [sections.map((g) => g.list.map((a) => a.id).join()).join('|')])); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ask, setAsk] = useState<null | 'portfolio' | 'owner' | 'group'>(null);
+  const pfs = portfolioList(data.settings);
+  const build = (ids: Set<string> | null) => accountsSpec(data, ids, cur);
+  const patch = (fn: (a: Account) => Account, msg: string) => { const ids = new Set(sel.selected); update((d) => ({ ...d, accounts: d.accounts.map((a) => (ids.has(a.id) ? fn(a) : a)) })); toast(`${msg}: ${ids.size} account${ids.size === 1 ? '' : 's'} ✓`); };
+  const del = () => {
+    const mine = data.accounts.filter((a) => sel.isSel(a.id) && !a.synced), skipped = sel.count - mine.length;
+    if (!mine.length) { toast('Synced app accounts cannot be deleted here: remove the connection in Connections'); return; }
+    if (!confirm(`Delete ${mine.length} account${mine.length === 1 ? '' : 's'}?${skipped ? ` ${skipped} synced app account${skipped === 1 ? ' is' : 's are'} not deleted (manage them in Connections).` : ''} This cannot be undone.`)) return;
+    const ids = new Set(mine.map((a) => a.id));
+    update((d) => ({ ...d, accounts: d.accounts.filter((a) => !ids.has(a.id)) })); sel.clear(); toast(`Deleted ${ids.size} account${ids.size === 1 ? '' : 's'}`);
+  };
+  const actions: BarAction[] = [
+    { key: 'pf', label: 'Move to portfolio…', onClick: () => setAsk('portfolio') },
+    { key: 'owner', label: 'Set owner…', onClick: () => setAsk('owner') },
+    { key: 'group', label: 'Set group / bank…', onClick: () => setAsk('group') },
+    { key: 'bulk', label: 'Bulk edit', icon: <Table2 size={14} />, onClick: () => onBulk(data.accounts.filter((a) => sel.isSel(a.id) && !a.synced).map((a) => a.id)), disabled: !data.accounts.some((a) => sel.isSel(a.id) && !a.synced), title: 'Synced app accounts cannot be bulk edited' },
+    ...exportActions(sel, build),
+    { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: del },
+  ];
   const rate = data.settings.usdIdr;
   const hs: { h: Holding; v: number; pl: number | null }[] = data.holdings.map((h) => { const v = valueIDR(h, rate), c = costIDR(h, rate); return { h, v, pl: c > 0 ? (v - c) / c : null }; }).sort((a, z) => z.v - a.v);
   return (
     <>
-      <Card title="Accounts" className="mt">
+      <Card title="Accounts" className="mt" action={<TableTools sel={sel} build={build} />}>
+        <SelScope sel={sel}>
+        <SelectionBar sel={sel} noun="Accounts" actions={actions} />
         <div className="scroll-x"><table className="table wealth-table">
-          <thead><tr><th>Account</th><th className="hide-m">{by === 'bank' ? 'Type' : 'Bank / app'}</th><th className="hide-m">Account no.</th><th>Currency</th><th>Since</th><th className="hide-m">Age</th><th className="r">Interest</th><th className="hide-m">Duration</th><th className="r">Balance</th><th className="hide-m">Updated</th></tr></thead>
+          <thead><tr><th className="sel-col"><SelHead sel={sel} label="Select all accounts" /></th><th>Account</th><th className="hide-m">{by === 'bank' ? 'Type' : 'Bank / app'}</th><th className="hide-m">Account no.</th><th>Currency</th><th>Since</th><th className="hide-m">Age</th><th className="r">Interest</th><th className="hide-m">Duration</th><th className="r">Balance</th><th className="hide-m">Updated</th></tr></thead>
           <tbody>{sections.map((g) => [
-            <tr key={'g-' + g.name} className="group-row"><td colSpan={8}><b>{g.name}</b> <span className="small muted">· {g.list.length}{(g as any).native != null ? ` · ${fmtFx((g as any).native, (g as any).code)}` : ''}{(g as any).code !== 'USD' ? ` · ≈ ${usdOf(data.settings, g.total)}` : ''}</span></td><td className={`r ${g.total < 0 ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><b>{money(g.total)}</b></td><td className="hide-m" /></tr>,
+            <tr key={'g-' + g.name} className="group-row"><td className="sel-col"><input type="checkbox" className="sel-box" aria-label={`Select group ${g.name}`} checked={g.list.every((a) => sel.isSel(a.id))} onChange={() => sel.toggleGroup(g.list.map((a) => a.id))} /></td><td colSpan={8}><b>{g.name}</b> <span className="small muted">· {g.list.length}{(g as any).native != null ? ` · ${fmtFx((g as any).native, (g as any).code)}` : ''}{(g as any).code !== 'USD' ? ` · ≈ ${usdOf(data.settings, g.total)}` : ''}</span></td><td className={`r ${g.total < 0 ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><b>{money(g.total)}</b></td><td className="hide-m" /></tr>,
             ...g.list.map((a) => (
-            <tr key={a.id}>
+            <tr key={a.id} className={sel.isSel(a.id) ? 'picked' : ''} {...sel.press(a.id)}>
+              <td className="sel-col"><SelBox sel={sel} id={a.id} label={a.name} /></td>
               <td><button className="linklike" onClick={() => onEdit(a)}>{a.name}</button><OwnerTag a={a} />{a.synced && <span className="small muted"> · synced</span>}</td>
               <td className="small hide-m">{by === 'bank' ? <>{KIND_LABEL[a.kind]}{a.assetClass && a.kind !== 'debt' ? ` · ${ASSUMPTIONS[a.assetClass].label.split(' (')[0]}` : ''}</> : groupOf(a)}</td>
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}><AcctNo a={a} reveal={reveal} /></td>
@@ -576,13 +603,37 @@ function WealthTable({ data, by, reveal, onEdit, setAccountYear, setHoldingYear 
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}>{a.updatedAt ? fmtDate(a.updatedAt) : '—'}</td>
             </tr>))])}</tbody>
         </table></div>
+        </SelScope>
+        {ask === 'portfolio' && <PickModal title="Move to portfolio" label="Portfolio" options={pfs.map((p) => [p.id, p.name])} initial={cur === 'all' ? MAIN : cur} confirm="Move" note="Synced app accounts move too." onClose={() => setAsk(null)} onApply={(pid) => { patch((a) => withPortfolio(a, pid), `Moved to “${pfs.find((p) => p.id === pid)?.name}”`); sel.clear(); }} />}
+        {ask === 'owner' && <PickModal title="Set owner" label="Owner (pemilik)" suggestions={ownerList(data)} allowEmpty confirm="Set owner" note="Leave empty to clear the owner (the main taxpayer then owns them)." onClose={() => setAsk(null)} onApply={(v) => patch((a) => ({ ...a, owner: v || undefined }), v ? `Owner “${v}”` : 'Owner cleared')} />}
+        {ask === 'group' && <PickModal title="Set group / bank" label="Bank / app" suggestions={knownGroups(data.accounts.map((a) => groupOf(a)).filter((g) => g && g !== 'Other'))} allowEmpty confirm="Set group" note="Leave empty to clear the group." onClose={() => setAsk(null)} onApply={(v) => patch((a) => ({ ...a, group: v || undefined }), v ? `Group “${v}”` : 'Group cleared')} />}
       </Card>
-      {hs.length > 0 && (
-        <Card title="Portfolio positions" className="mt">
+      {hs.length > 0 && <HoldingsTable hs={hs} data={data} update={update} setHoldingYear={setHoldingYear} />}
+    </>
+  );
+}
+
+/** Portfolio positions with tick boxes: Export, and Delete for the ones you entered by hand (positions from a connected app are managed in Connections). */
+function HoldingsTable({ hs, data, update, setHoldingYear }: { hs: { h: Holding; v: number; pl: number | null }[]; data: ViewProps['data']; update: ViewProps['update']; setHoldingYear: (id: string, y?: string) => void }) {
+  const sel = useSelection(useMemo(() => hs.map((x) => x.h.id), [hs.map((x) => x.h.id).join()])); // eslint-disable-line react-hooks/exhaustive-deps
+  const build = (ids: Set<string> | null) => holdingsSpec({ ...data, holdings: hs.map((x) => x.h) }, ids);
+  const del = () => {
+    const mine = data.holdings.filter((h) => sel.isSel(h.id) && h.source === 'manual'), skipped = sel.count - mine.length;
+    if (!mine.length) { toast('Positions from a connected app are managed in Connections'); return; }
+    if (!confirm(`Delete ${mine.length} position${mine.length === 1 ? '' : 's'} you entered by hand?${skipped ? ` ${skipped} synced position${skipped === 1 ? ' is' : 's are'} kept (manage them in Connections).` : ''}`)) return;
+    const ids = new Set(mine.map((h) => h.id));
+    update((d) => syncAccounts({ ...d, holdings: d.holdings.filter((h) => !ids.has(h.id)) })); sel.clear(); toast(`Deleted ${ids.size} position${ids.size === 1 ? '' : 's'}`);
+  };
+  return (
+    <>
+      <Card title="Portfolio positions" className="mt" action={<TableTools sel={sel} build={build} />}>
+          <SelScope sel={sel}>
+          <SelectionBar sel={sel} noun="Positions" actions={[...exportActions(sel, build), { key: 'del', label: 'Delete manual positions', icon: <Trash2 size={14} />, danger: true, onClick: del }]} />
           <div className="scroll-x"><table className="table wealth-table">
-            <thead><tr><th>Symbol</th><th className="hide-m">Name</th><th className="hide-m">Broker</th><th>Since</th><th className="hide-m">Age</th><th className="r">Value</th><th className="r">P/L</th></tr></thead>
+            <thead><tr><th className="sel-col"><SelHead sel={sel} label="Select all positions" /></th><th>Symbol</th><th className="hide-m">Name</th><th className="hide-m">Broker</th><th>Since</th><th className="hide-m">Age</th><th className="r">Value</th><th className="r">P/L</th></tr></thead>
             <tbody>{hs.map(({ h, v, pl }) => (
-              <tr key={h.id} className={h.excluded ? 'muted' : ''}>
+              <tr key={h.id} className={`${h.excluded ? 'muted' : ''} ${sel.isSel(h.id) ? 'picked' : ''}`} {...sel.press(h.id)}>
+                <td className="sel-col"><SelBox sel={sel} id={h.id} label={h.symbol} /></td>
                 <td><b>{h.symbol}</b></td>
                 <td className="small hide-m" style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.name}</td>
                 <td className="small hide-m">{SOURCE_LABEL[h.source]}</td>
@@ -592,8 +643,8 @@ function WealthTable({ data, by, reveal, onEdit, setAccountYear, setHoldingYear 
                 <td className={`r ${pl == null ? 'muted' : pl >= 0 ? 'pos' : 'neg'}`}>{pl == null ? '—' : `${pl >= 0 ? '+' : ''}${(pl * 100).toFixed(1)}%`}</td>
               </tr>))}</tbody>
           </table></div>
-        </Card>
-      )}
+          </SelScope>
+      </Card>
     </>
   );
 }
@@ -605,7 +656,7 @@ function ByYear({ data }: { data: ViewProps['data'] }) {
   const totalAssets = rows.reduce((s, r) => s + r.assets, 0) || 1;
   const max = Math.max(1, ...rows.map((r) => Math.max(r.assets, r.debt)));
   return (
-    <Card title={<><CalendarDays size={17} style={{ verticalAlign: -3 }} /> Portfolio by year opened</>} className="mt">
+    <Card title={<><CalendarDays size={17} style={{ verticalAlign: -3 }} /> Portfolio by year opened</>} className="mt" action={known.length ? <ExportMenu build={() => yearSpec(data)} /> : undefined}>
       {!known.length ? <div className="small muted">No years yet. Switch to <b>Table</b> and type the year each account was opened or each position first bought (or include a <i>Since</i> column when you import data).</div> : (
         <div className="scroll-x"><table className="table year-table">
           <thead><tr><th>Year</th><th className="hide-m">Items</th><th style={{ width: '40%' }}></th><th className="r">Assets today</th><th className="r">Share</th><th className="r">Debt</th></tr></thead>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronRight, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import type { AppData } from '../lib/types';
 import { FREQ, insuranceLikeAccounts, moveToInsurance, perYear, POLICY_TYPES, typeLabel, type Policy, type PolicyType, type PremiumFreq } from '../lib/insurance';
@@ -9,6 +9,9 @@ import { uid } from '../lib/store';
 import { normYear } from '../lib/wealthYears';
 import { maturityLabel } from '../lib/bonds';
 import { Field, Modal, toast } from './ui';
+import { useSelection } from '../lib/useSelection';
+import { exportActions, SelBox, SelectionBar, SelHead, SelScope, TableTools, type BarAction } from './SelectionBar';
+import { policiesSpec } from '../lib/tableSpecs';
 
 type Upd = (fn: (d: AppData) => AppData) => void;
 const amt = (p: Policy, n?: number) => (n == null ? '' : p.currency && p.currency !== 'IDR' ? fmtFx(n, p.currency) : money(n, true));
@@ -23,6 +26,13 @@ export function InsuranceSection({ data, update }: { data: AppData; update: Upd 
   const coverIdr = active.reduce((s, p) => s + toIdr(data.settings, p.currency, p.coverage || 0), 0);
   const premYr = active.reduce((s, p) => s + toIdr(data.settings, p.currency, perYear(p)), 0);
   const candidates = insuranceLikeAccounts(data);
+  const sel = useSelection(useMemo(() => list.map((p) => p.id), [list]));
+  const build = (ids: Set<string> | null) => policiesSpec({ ...data, policies: list }, ids);
+  const delSel = () => {
+    if (!confirm(`Delete ${sel.count} polic${sel.count === 1 ? 'y' : 'ies'}? This cannot be undone.`)) return;
+    const ids = new Set(sel.selected); update((d) => ({ ...d, policies: (d.policies || []).filter((q) => !ids.has(q.id)) })); toast(`Deleted ${ids.size} polic${ids.size === 1 ? 'y' : 'ies'}`); sel.clear();
+  };
+  const actions: BarAction[] = [...exportActions(sel, build), { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: delSel }];
   return (
     <div className="card mt cl ins">
       <button className="cl-head" onClick={toggle} aria-expanded={open}>
@@ -37,12 +47,19 @@ export function InsuranceSection({ data, update }: { data: AppData; update: Upd 
             <button className="btn sm" onClick={() => { update((d) => moveToInsurance(d, candidates.map((a) => a.id), uid, today())); toast(`Moved ${candidates.length} to Insurance (not in net worth)`); }}>Move to Insurance</button>
           </div>
         )}
+        <SelScope sel={sel}>
+        {list.length > 0 && <div className="row between" style={{ padding: '4px 12px', alignItems: 'center' }}><label className="small row" style={{ gap: 8, alignItems: 'center' }}><span className="sel-col"><SelHead sel={sel} label="Select all policies" /></span><span className="muted sel-col">Select all {list.length}</span></label><TableTools sel={sel} build={build} /></div>}
+        <SelectionBar sel={sel} noun="Policies" actions={actions} />
         {list.map((p) => (
-          <button key={p.id} className={`cl-acct ${p.status && p.status !== 'active' ? 'ins-off' : ''}`} onClick={() => setEdit(p)}>
+          <div key={p.id} className={`sel-item ${sel.isSel(p.id) ? 'picked' : ''}`} {...sel.press(p.id)}>
+          <span className="sel-col" style={{ paddingLeft: 12 }}><SelBox sel={sel} id={p.id} label={p.name} /></span>
+          <button className={`cl-acct grow ${p.status && p.status !== 'active' ? 'ins-off' : ''}`} onClick={() => setEdit(p)}>
             <span className="cl-name">{p.name}<span className="cl-sub">{[typeLabel(p.type), p.insurer, p.policyNo, p.insured, p.endDate ? maturityLabel(p.endDate).replace('matures', 'ends').replace('matured', 'ended') : '', p.status && p.status !== 'active' ? p.status : ''].filter(Boolean).join(' · ')}</span></span>
             <span className="cl-amt">{p.coverage ? amt(p, p.coverage) : <span className="muted small">cover —</span>}<span className="cl-sub r">{p.premium ? `${amt(p, p.premium)} ${FREQ.find(([f]) => f === (p.premiumFreq || 'monthly'))?.[1]}` : ''}</span></span>
           </button>
+          </div>
         ))}
+        </SelScope>
         {!list.length && !candidates.length && <div className="small muted" style={{ padding: '8px 14px' }}>Add your life, health, vehicle or property policies to keep their coverage, premiums and policy numbers in one place.</div>}
         <div style={{ padding: '6px 12px' }}><button className="btn sm" onClick={() => setEdit('new')}><Plus size={14} /> Add policy</button></div>
       </div>}

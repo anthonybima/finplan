@@ -199,6 +199,8 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
       case 'scanReceipt': go('txns'); sendIntent({ t: 'txnScan' }); break;
       case 'import': setImportOpen('auto'); break;
       case 'estatement': go('wealth'); sendIntent({ t: 'wealthDo', what: 'estatement' }); break;
+      case 'exportPortfolioXlsx': case 'exportPortfolioPdf': case 'exportTxnsXlsx':
+        toast('Making the file…'); import('./lib/exportDo').then((m) => m.exportDo(what, data)).then((n) => toast(`Saved ${n}`)).catch(() => toast('Could not make the file')); break;
       case 'newPortfolio': go('wealth'); sendIntent({ t: 'wealthDo', what: 'newPortfolio' }); break;
       case 'monthly': setMonthlyOpen(true); break;
       case 'refreshPrices': toast('Refreshing prices…'); refreshLive(data, update).then((r) => toast(liveSummary(r))).catch(() => toast('Prices are not reachable right now')); break;

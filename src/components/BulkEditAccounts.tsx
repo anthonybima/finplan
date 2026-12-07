@@ -40,12 +40,12 @@ export function parseAmount(s: string): number | null {
 }
 
 /** Spreadsheet-style editor for all manual accounts: edit cells, paste a column from Excel, apply changes to many rows, then save once. */
-export default function BulkEditAccounts({ data, update, onClose, defaultPortfolio = MAIN }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; defaultPortfolio?: string }) {
+export default function BulkEditAccounts({ data, update, onClose, defaultPortfolio = MAIN, only }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; defaultPortfolio?: string; only?: string[] }) {
   const pfs = portfolioList(data.settings); // portfolio column / action only when there is more than one
-  const manual = useMemo(() => data.accounts.filter((a) => !a.synced).sort((a, z) => groupOf(a).localeCompare(groupOf(z)) || a.name.localeCompare(z.name)), [data.accounts]);
+  const manual = useMemo(() => data.accounts.filter((a) => !a.synced && (!only || only.includes(a.id))).sort((a, z) => groupOf(a).localeCompare(groupOf(z)) || a.name.localeCompare(z.name)), [data.accounts]);
   const synced = data.accounts.filter((a) => a.synced).length;
   const [rows, setRows] = useState<Row[]>(() => manual.map(toRow));
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [sel, setSel] = useState<Set<string>>(() => new Set(only ?? [])); // opened from a table selection: those rows start ticked
   const [q, setQ] = useState('');
   const [bulk, setBulk] = useState({ group: '', owner: '', portfolio: defaultPortfolio, kind: '' as '' | AccountKind, opened: '', rate: '', balance: '', tenor: '', currency: '' });
 
@@ -143,7 +143,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
     <div className="card mt bulk-edit">
       <div className="row between" style={{ alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <div><h3 style={{ margin: 0 }}>Bulk edit accounts</h3>
-          <div className="small muted">Edit any cell, or paste a column from Excel into the first cell to fill down. Tick rows to change many at once. Nothing is saved until <b>Save changes</b>.{synced ? ` ${synced} synced app account${synced === 1 ? '' : 's'} (Connections) not shown.` : ''}</div></div>
+          <div className="small muted">{only ? `Only the ${manual.length} account${manual.length === 1 ? '' : 's'} you selected. ` : ''}Edit any cell, or paste a column from Excel into the first cell to fill down. Tick rows to change many at once. Nothing is saved until <b>Save changes</b>.{synced ? ` ${synced} synced app account${synced === 1 ? '' : 's'} (Connections) not shown.` : ''}</div></div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn" onClick={close}><X size={15} /> Cancel</button>
           <button className="btn primary" disabled={!nChanged} onClick={save}><Check size={15} /> Save changes{nChanged ? ` (${nChanged})` : ''}</button>

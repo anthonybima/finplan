@@ -51,6 +51,7 @@
     "pdfjs-dist": "^6.5.438",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
+    "fflate": "^0.8.3",
     "tesseract.js": "^7.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/ind": "^1.0.0"

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { ExportMenu } from './SelectionBar';
+import { sptSpec } from '../lib/tableSpecs';
 import { Download, FileSpreadsheet, FileText, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { Account, AppData, Taxpayer } from '../lib/types';
 import type { ViewProps } from '../App';
@@ -98,7 +100,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
         </div>))}
       <button className="btn sm mt-s" onClick={() => setTp({ dependents: [...deps, { name: '', relation: '' }] })}><Plus size={14} /> Tambah tanggungan</button>
 
-      <h3 className="mt">L-1 A — Harta per 31 Desember {year}</h3>
+      <div className="row between mt" style={{ alignItems: 'center' }}><h3 style={{ margin: 0 }}>L-1 A — Harta per 31 Desember {year}</h3><ExportMenu build={() => sptSpec(r, 'harta')} /></div>
       <div className="scroll-x"><table className="table cardify">
         {head('Nama harta')}
         <tbody>
@@ -108,7 +110,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
         </tbody>
       </table></div>
 
-      <h3 className="mt">L-1 B — Utang per 31 Desember {year}</h3>
+      <div className="row between mt" style={{ alignItems: 'center' }}><h3 style={{ margin: 0 }}>L-1 B — Utang per 31 Desember {year}</h3><ExportMenu build={() => sptSpec(r, 'utang')} /></div>
       <div className="scroll-x"><table className="table cardify">
         {head('Utang / pemberi utang')}
         <tbody>

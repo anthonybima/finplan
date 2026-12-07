@@ -1,11 +1,15 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, HandCoins, Plus } from 'lucide-react';
+import { ChevronRight, HandCoins, Plus, Trash2 } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { Account, AppData } from '../lib/types';
 import { fmtDate, money, today } from '../lib/format';
 import { fmtFx, isFx } from '../lib/fx';
 import { dueLabel, loansOf, recordPayment, type Direction, type LoanRow } from '../lib/loans';
 import { Card, Field, Modal, MoneyInput, Progress, toast } from './ui';
+import { useSelection } from '../lib/useSelection';
+import { exportActions, PickModal, SelBox, SelectionBar, SelScope, TableTools, type BarAction } from './SelectionBar';
+import { loansSpec } from '../lib/tableSpecs';
+import { assignPortfolio, portfolioList } from '../lib/portfolios';
 
 /** An amount in the loan's own currency. */
 const amt = (a: Account, n: number) => (isFx(a) ? fmtFx(n, a.currency) : money(n));
@@ -24,6 +28,14 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
   const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const payRow = [...L.to.rows, ...L.from.rows, ...L.cards.rows].find((r) => r.id === pay);
   const any = L.to.rows.length + L.from.rows.length + L.cards.rows.length > 0;
+  const sel = useSelection(useMemo(() => [...L.to.rows, ...L.from.rows, ...L.cards.rows].map((r) => r.id), [L]));
+  const [ask, setAsk] = useState(false);
+  const build = (ids: Set<string> | null) => loansSpec(data, ids);
+  const del = () => {
+    if (!confirm(`Delete ${sel.count} loan${sel.count === 1 ? '' : 's'} (and their payment history)? This cannot be undone.`)) return;
+    const ids = new Set(sel.selected); update((d) => ({ ...d, accounts: d.accounts.filter((a) => !ids.has(a.id)) })); toast(`Deleted ${ids.size} loan${ids.size === 1 ? '' : 's'}`); sel.clear();
+  };
+  const actions: BarAction[] = [{ key: 'pf', label: 'Move to portfolio…', onClick: () => setAsk(true) }, ...exportActions(sel, build), { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: del }];
 
   const section = ({ title, hint, rows, total, dir, tone }: { title: string; hint: string; rows: LoanRow[]; total: number; dir?: Direction; tone: 'pos' | 'neg' }) => (
     <div className="mt">
@@ -36,12 +48,13 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
       </div>
       {rows.length ? (
         <div className="scroll-x"><table className="table loans">
-          <thead><tr><th>{dir === 'to' ? 'Borrower' : 'Lender'}</th><th className="r hide-m">Principal</th><th className="r">Outstanding</th><th className="r hide-m">Rate</th><th className="hide-m">Start</th><th>Due</th><th>Repaid</th><th /></tr></thead>
+          <thead><tr><th className="sel-col"><input type="checkbox" className="sel-box" aria-label={`Select all ${title}`} ref={(el) => { if (el) el.indeterminate = rows.some((r) => sel.isSel(r.id)) && !rows.every((r) => sel.isSel(r.id)); }} checked={rows.every((r) => sel.isSel(r.id))} onChange={() => sel.toggleGroup(rows.map((r) => r.id))} /></th><th>{dir === 'to' ? 'Borrower' : 'Lender'}</th><th className="r hide-m">Principal</th><th className="r">Outstanding</th><th className="r hide-m">Rate</th><th className="hide-m">Start</th><th>Due</th><th>Repaid</th><th /></tr></thead>
           <tbody>{rows.map((r) => {
             const a = r.account, isOpen = open.has(r.id), st = r.due$.status;
             return (
               <Fragment key={r.id}>
-                <tr className="loan-row" data-loan-id={r.id} aria-expanded={isOpen} style={{ cursor: 'pointer' }} onClick={() => toggle(r.id)}>
+                <tr className={`loan-row ${sel.isSel(r.id) ? 'picked' : ''}`} data-loan-id={r.id} aria-expanded={isOpen} style={{ cursor: 'pointer' }} onClick={() => toggle(r.id)} {...sel.press(r.id)}>
+                  <td className="sel-col"><SelBox sel={sel} id={r.id} label={r.counterparty} /></td>
                   <td><ChevronRight size={13} style={isOpen ? { transform: 'rotate(90deg)' } : undefined} /> <b>{r.counterparty}</b><OwnerTag a={a} />{r.counterparty !== a.name && <div className="small muted" style={{ paddingLeft: 17 }}>{a.name}</div>}</td>
                   <td className="r hide-m" style={{ whiteSpace: 'nowrap' }}>{r.principal != null ? amt(a, r.principal) : <span className="muted">—</span>}</td>
                   <td className={`r ${tone}`} style={{ whiteSpace: 'nowrap' }}><b>{amt(a, r.outstanding)}</b>{isFx(a) && <div className="small muted">≈ {money(a.balance)}</div>}</td>
@@ -51,7 +64,7 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
                   <td style={{ minWidth: 70 }}>{r.repaid != null ? <><Progress value={r.repaid} tone="none" /><div className="small muted">{Math.round(r.repaid * 100)}%</div></> : <span className="muted small">—</span>}</td>
                   <td className="r" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" disabled={r.outstanding <= 0} onClick={(e) => { e.stopPropagation(); setPay(r.id); }}>Record payment</button></td>
                 </tr>
-                {isOpen && <tr className="loan-detail"><td colSpan={8} style={{ background: 'var(--bg)' }}>
+                {isOpen && <tr className="loan-detail"><td colSpan={9} style={{ background: 'var(--bg)' }}>
                   <div className="row between" style={{ alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
                     <div className="small" style={{ minWidth: 200 }}>
                       {a.loan?.note && <div style={{ marginBottom: 4 }}>{a.loan.note}</div>}
@@ -74,12 +87,16 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
 
   return (
     <Card title={<span className="row" style={{ gap: 6, alignItems: 'center' }}><HandCoins size={17} /> Loans</span>} className="mt"
-      action={<span className="small"><span className="muted">Lent</span> <b className="pos">{money(L.to.total, true)}</b> · <span className="muted">Borrowed</span> <b className="neg">{money(L.borrowed, true)}</b> · <span className="muted">Net</span> <b className={L.net < 0 ? 'neg' : 'pos'}>{L.net < 0 ? '−' : ''}{money(Math.abs(L.net), true)}</b></span>}>
+      action={<span className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><TableTools sel={sel} build={build} /><span className="small"><span className="muted">Lent</span> <b className="pos">{money(L.to.total, true)}</b> · <span className="muted">Borrowed</span> <b className="neg">{money(L.borrowed, true)}</b> · <span className="muted">Net</span> <b className={L.net < 0 ? 'neg' : 'pos'}>{L.net < 0 ? '−' : ''}{money(Math.abs(L.net), true)}</b></span></span>}>
+      <SelScope sel={sel}>
+      <SelectionBar sel={sel} noun="Loans" actions={actions} />
       <div className="small muted" style={{ marginTop: -6 }}>Money you lent (piutang) counts as an asset, money you borrowed (utang) as a debt. Net = lent − borrowed{L.cards.rows.length ? ' (credit cards included)' : ''}. Record each repayment and the outstanding balance follows.</div>
       {section({ title: 'Loans to others (piutang)', hint: 'They owe you', rows: L.to.rows, total: L.to.total, dir: 'to', tone: 'pos' })}
       {section({ title: 'Loans from others (utang)', hint: 'You owe them: banks, leasing, people', rows: L.from.rows, total: L.from.total, dir: 'from', tone: 'neg' })}
       {L.cards.rows.length > 0 && section({ title: 'Cards & paylater', hint: 'Credit cards and pay-later lines', rows: L.cards.rows, total: L.cards.total, tone: 'neg' })}
       {!any && <div className="empty mt">Record money you lent to someone (piutang) or borrowed (utang). Existing debts from Portfolio show up here too.</div>}
+      </SelScope>
+      {ask && <PickModal title="Move to portfolio" label="Portfolio" options={portfolioList(data.settings).map((p) => [p.id, p.name])} confirm="Move" onClose={() => setAsk(false)} onApply={(pid) => { const ids = new Set(sel.selected); update((d) => ({ ...d, accounts: assignPortfolio(d.accounts, ids, pid) })); toast(`Moved ${ids.size} loan${ids.size === 1 ? '' : 's'}`); sel.clear(); }} />}
       {payRow && <PaymentModal row={payRow} data={data} update={update} onClose={() => setPay(null)} />}
     </Card>
   );

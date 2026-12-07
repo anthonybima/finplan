@@ -11,6 +11,9 @@ import { Dot, PortfolioBar, usePortfolio } from '../components/PortfolioBar';
 import { addMonths, fmtDate, money, pct, today } from '../lib/format';
 import { uid } from '../lib/store';
 import { Card, Field, Modal, MoneyInput, Progress, toast } from '../components/ui';
+import { useSelection, type Selection } from '../lib/useSelection';
+import { exportActions, PickModal, SelBox, SelectionBar, SelScope, TableTools, type BarAction } from '../components/SelectionBar';
+import { goalsSpec } from '../lib/tableSpecs';
 
 export default function Plan({ data, update }: ViewProps) {
   const status = budgetStatus(data);
@@ -27,6 +30,15 @@ export default function Plan({ data, update }: ViewProps) {
   // per portfolio: how many goals, total target, progress and average odds
   const summary = pfs.map((p) => { const l = data.goals.filter((g) => (g.portfolio || MAIN) === p.id), t = l.reduce((s, g) => s + g.target, 0), c = l.reduce((s, g) => s + g.current, 0);
     return { ...p, n: l.length, target: t, progress: t ? c / t : 0, odds: l.length ? l.reduce((s, g) => s + odds.get(g.id)!.probability, 0) / l.length : 0, split: incomePct(data.settings, p.id) }; }).filter((r) => r.n);
+
+  const sel = useSelection(useMemo(() => goals.map((g) => g.id), [goals]));
+  const [askPf, setAskPf] = useState(false);
+  const buildGoals = (ids: Set<string> | null) => goalsSpec(data, goals, ids);
+  const delGoals = () => {
+    if (!confirm(`Delete ${sel.count} goal${sel.count === 1 ? '' : 's'}? This cannot be undone.`)) return;
+    const ids = new Set(sel.selected); update((d) => ({ ...d, goals: d.goals.filter((g) => !ids.has(g.id)) })); toast(`Deleted ${ids.size} goal${ids.size === 1 ? '' : 's'}`); sel.clear();
+  };
+  const goalActions: BarAction[] = [{ key: 'pf', label: 'Move to portfolio…', onClick: () => setAskPf(true) }, ...exportActions(sel, buildGoals), { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: delGoals }];
 
   const suggest = () => {
     const m = new Map<string, number>();
@@ -87,9 +99,13 @@ export default function Plan({ data, update }: ViewProps) {
           {!data.budgets.length && <div className="empty">No budgets yet. Use <b>Auto-suggest</b> to create them from your spending history.</div>}
         </Card>
 
-        <Card title="Goals" action={<button className="btn sm primary" onClick={() => setEditG('new')}><Plus size={14} /> New goal</button>}>
+        <Card title="Goals" action={<span className="row" style={{ gap: 6 }}>{goals.length > 0 && <TableTools sel={sel} build={buildGoals} />}<button className="btn sm primary" onClick={() => setEditG('new')}><Plus size={14} /> New goal</button></span>}>
           {pfs.length > 1 && <PortfolioBar data={data} cur={cur} onPick={pick} />}
-          {goals.map((g) => <GoalRow key={g.id} g={g} mc={odds.get(g.id)!} portfolio={pfs.length > 1 ? pfName(g.portfolio) : undefined} onClick={() => setEditG(g)} />)}
+          <SelScope sel={sel}>
+          <SelectionBar sel={sel} noun="Goals" actions={goalActions} />
+          {goals.length > 1 && <label className="small row" style={{ gap: 8, alignItems: 'center', padding: '4px 4px' }}><span className="sel-col"><input type="checkbox" className="sel-box" aria-label="Select all goals" ref={(el) => { if (el) el.indeterminate = sel.some; }} checked={sel.all} onChange={() => sel.toggleAll()} /></span><span className="muted sel-col">Select all {goals.length}</span></label>}
+          {goals.map((g) => <GoalRow key={g.id} g={g} sel={sel} mc={odds.get(g.id)!} portfolio={pfs.length > 1 ? pfName(g.portfolio) : undefined} onClick={() => setEditG(g)} />)}
+          </SelScope>
           {data.goals.length > 0 && !goals.length && <div className="empty">No goals in this portfolio yet.</div>}
           {!data.goals.length && <div className="empty"><Target size={26} /><br />Add goals like an emergency fund, house down payment, education or Hajj.</div>}
         </Card>
@@ -105,16 +121,18 @@ export default function Plan({ data, update }: ViewProps) {
           </table></div>
         </Card>
       )}
+      {askPf && <PickModal title="Move goals to portfolio" label="Portfolio" options={pfs.map((p) => [p.id, p.name])} initial={cur === 'all' ? MAIN : cur} confirm="Move" onClose={() => setAskPf(false)} onApply={(pid) => { const ids = new Set(sel.selected); update((d) => ({ ...d, goals: d.goals.map((g) => (ids.has(g.id) ? { ...g, portfolio: pid === MAIN ? undefined : pid } : g)) })); toast(`Moved ${ids.size} goal${ids.size === 1 ? '' : 's'} to ${pfName(pid)}`); sel.clear(); }} />}
       {editB && <BudgetModal b={editB === 'new' ? undefined : editB} onClose={() => setEditB(null)} update={update} used={data.budgets.map((b) => b.category)} />}
       {editG && <GoalModal data={data} defaultPortfolio={cur === 'all' ? MAIN : cur} g={editG === 'new' ? undefined : editG} onClose={() => setEditG(null)} update={update} />}
     </>
   );
 }
 
-function GoalRow({ g, mc, portfolio, onClick }: { g: Goal; mc: ReturnType<typeof goalOdds>; portfolio?: string; onClick: () => void }) {
+function GoalRow({ g, mc, portfolio, sel, onClick }: { g: Goal; mc: ReturnType<typeof goalOdds>; portfolio?: string; sel: Selection; onClick: () => void }) {
   const tone = mc.probability >= 0.8 ? 'good' : mc.probability >= 0.5 ? 'warn' : 'bad';
   return (
-    <div className="item" style={{ cursor: 'pointer', alignItems: 'flex-start' }} onClick={onClick}>
+    <div className={`item ${sel.isSel(g.id) ? 'picked' : ''}`} style={{ cursor: 'pointer', alignItems: 'flex-start' }} onClick={onClick} {...sel.press(g.id)}>
+      <span className="sel-col"><SelBox sel={sel} id={g.id} label={g.name} /></span>
       <div className="grow">
         <div className="row between"><span className="title">{g.name}</span><span className={`pill ${tone}`}>{pct(mc.probability, 0)} likely</span></div>
         <div className="mt-s"><Progress value={g.target ? g.current / g.target : 0} tone="none" /></div>
