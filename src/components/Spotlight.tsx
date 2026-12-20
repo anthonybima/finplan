@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, CandlestickChart, Compass, History, Search, Target, TrendingUp, Wallet, Zap } from 'lucide-react';
 import type { AppData } from '../lib/types';
 import { useIsOwner } from '../lib/users';
+import { securityEnv } from '../lib/passkey';
 import { buildItems, flatten, search, suggestions, type Group, type Item } from '../lib/spotlight';
 
 const ICON: Record<Group, typeof Search> = { Recent: History, Pages: Compass, Actions: Zap, Accounts: Wallet, Holdings: TrendingUp, Goals: Target, Transactions: ArrowLeftRight, Markets: CandlestickChart };
@@ -11,7 +12,7 @@ export const SHORTCUT = () => (isMac() ? '⌘K' : 'Ctrl K');
 /** ⌘K / Ctrl+K command palette: pages, actions, accounts (loans too), holdings, goals, transactions and market symbols. Full screen on a phone. */
 export default function Spotlight({ data, onClose, onPick }: { data: AppData; onClose: () => void; onPick: (it: Item) => void }) {
   const owner = useIsOwner();
-  const items = useMemo(() => buildItems(data, { owner }), [data, owner]);
+  const items = useMemo(() => buildItems(data, { owner, passkey: securityEnv() }), [data, owner]);
   const [q, setQ] = useState('');
   const [cur, setCur] = useState(0);
   const results = useMemo(() => (q.trim() ? search(items, q) : suggestions(items, data.settings.recentSpotlight)), [items, q, data.settings.recentSpotlight]);

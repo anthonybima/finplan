@@ -5,6 +5,7 @@ import { SECRET_KEYS, setSecret } from '../lib/secure';
 import { Card, Field, Modal, toast } from '../components/ui';
 import { Avatar } from './Login';
 import * as Srv from '../lib/serverCloud';
+import { useIdleMin } from '../lib/security';
 
 export default function AccountSettings({ session, onSignOut, onDeleted }: { session: Session; onSignOut: () => void; onDeleted: () => void }) {
   const [device, setDevice] = useState<DeviceInfo | null>(null);
@@ -15,7 +16,7 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
   const [devName, setDevName] = useState('');
   const [showAll, setShowAll] = useState(false);
   useEffect(() => { getDevice().then((d) => { setDevice(d); setDevName(d.name); }); }, []);
-  const server = Srv.serverMode(); // FinPlan Cloud sign-in: no local vault, recovery code or sign-in history
+  const idle = useIdleMin(), server = Srv.serverMode(); // FinPlan Cloud sign-in: no local vault, recovery code or sign-in history
   const history = loginHistory();
   const users = listUsers();
 
@@ -28,7 +29,7 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
           <div className="form">
             {!server && <><Field label="Display name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { updateProfile(session.user.id, { name }); }} /></Field>
             <Field label="Email (label only)"><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => updateProfile(session.user.id, { email })} /></Field></>}
-            {server && !Srv.inClaude() ? <Field label="Auto sign-out" full><div className="small">Signs out after 1 hour without activity</div></Field> : <Field label="Auto-lock when idle" full><select className="input" value={lockMin} onChange={(e) => { const m = Number(e.target.value); setLockMin(m); setAutoLock(m); toast('Auto-lock updated. It takes effect next sign-in'); }}>
+            {server && !Srv.inClaude() ? <Field label="Auto sign-out" full><div className="small">Signs out after {idle} minutes without activity (change it in Sign-in security)</div></Field> : <Field label="Auto-lock when idle" full><select className="input" value={lockMin} onChange={(e) => { const m = Number(e.target.value); setLockMin(m); setAutoLock(m); toast('Auto-lock updated. It takes effect next sign-in'); }}>
               {[[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour'], [0, 'Never (not recommended)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>}
           </div>
           <div className="row mt">

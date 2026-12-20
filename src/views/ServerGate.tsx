@@ -6,12 +6,14 @@ import { copySecrets, setSecretNamespace } from '../lib/secure';
 import * as Srv from '../lib/serverCloud';
 import { identify, loadServerData, saveServerData, ServerSync, type ServerData } from '../lib/serverData';
 import { useAutoLock } from '../lib/useAutoLock';
+import { idleMin, idleMsg, useIdleMin } from '../lib/security';
+import { SessionExtras } from '../components/PasskeyUi';
 import { CloudSignIn, type InviteLink } from '../components/CloudSignIn';
 import { ConnectorHelp } from '../components/YourData';
 import { Logo, ToastHost } from '../components/ui';
 import type { AppData } from '../lib/types';
 
-const IDLE_MIN = 60, IDLE_MSG = 'Signed out after 1 hour without activity. Sign in again.', K_ACTIVE = 'finplan.lastActive';
+const K_ACTIVE = 'finplan.lastActive';
 const lastActive = () => Number(localStorage.getItem(K_ACTIVE)) || Date.now();
 const touch = () => { try { localStorage.setItem(K_ACTIVE, String(Date.now())); } catch { /* */ } };
 
@@ -42,7 +44,7 @@ export default function ServerGate() {
 
   const check = useCallback(() => { setWho(undefined); identify().then(setWho, (e) => { setNote(claude || !(e instanceof Srv.CloudAuthError) ? e.message : ''); setWho(null); }); }, [claude]);
   useEffect(() => { // website: a session left idle for over an hour is ended before anything loads
-    if (!claude && Srv.session() && Date.now() - lastActive() > IDLE_MIN * 60_000) Srv.signOut().then(() => { setNote(IDLE_MSG); setWho(null); }); else check();
+    if (!claude && Srv.session() && Date.now() - lastActive() > idleMin() * 60_000) Srv.signOut().then(() => { setNote(idleMsg()); setWho(null); }); else check();
   }, []);
 
   useEffect(() => { // an invite link: look it up and open the sign-up form for it
@@ -90,8 +92,9 @@ export default function ServerGate() {
   };
 
   const lock = useCallback(() => leave('FinPlan is locked. Sign in to continue.'), [leave]);
-  const idleOut = useCallback(() => leave(IDLE_MSG), [leave]); // leave() flushes the pending save first
-  useAutoLock(!!live && !claude, idleOut, IDLE_MIN);
+  const idle = useIdleMin(); // this account's idle sign-out time (Settings → Security; the server enforces it)
+  const idleOut = useCallback(() => leave(idleMsg(idle)), [leave, idle]); // leave() flushes the pending save first
+  useAutoLock(!!live && !claude, idleOut, idle);
   useEffect(() => { // remember the last input (about every 30 s) so a reopened tab can tell it sat idle
     if (!live || claude) return;
     touch(); let at = Date.now();
@@ -103,7 +106,7 @@ export default function ServerGate() {
   useEffect(() => { const h = () => { liveRef.current?.sync.flush(); }; window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h); }, []);
   useEffect(() => () => liveRef.current?.sync.stop(), []);
 
-  if (live) return <App key={live.session.user.id} session={live.session} initial={live.initial} persist={live.sync.persist} onLock={lock} onSignOut={() => leave()} />;
+  if (live) return <><App key={live.session.user.id} session={live.session} initial={live.initial} persist={live.sync.persist} onLock={lock} onSignOut={() => leave()} />{!claude && <SessionExtras />}</>;
   if (uploaded) return (
     <Frame>
       <h2 style={{ marginTop: 0 }}>Your data is on the server</h2>
@@ -122,7 +125,7 @@ export default function ServerGate() {
         <p className="small muted">Inside Claude, FinPlan signs in through the <b>FinPlan Cloud</b> connector, with no password here.</p>
         <button className="btn primary" style={{ width: '100%' }} onClick={() => { setNote(''); check(); }}>Try again</button>
       </>) : (
-        <CloudSignIn intro={note ? <p className="small" style={{ marginTop: 0 }}>{note}</p> : invite ? <p className="small" style={{ marginTop: 0 }}>{invite.reset ? <>The owner sent you a link to set a <b>new password</b>.</> : <>You were invited to <b>FinPlan</b>. Choose a password to create your account.</>}</p> : <p className="small" style={{ marginTop: 0 }}>Sign in with your <b>FinPlan Cloud</b> email and password.</p>} invite={invite} onDone={(e) => { if (invite) { stripInvite(); setInvite(null); } setNote(''); setWho(e); }} />
+        <CloudSignIn intro={note ? <p className="small" style={{ marginTop: 0 }}>{note}</p> : invite ? <p className="small" style={{ marginTop: 0 }}>{invite.reset ? <>The owner sent you a link to set a <b>new password</b>.</> : <>You were invited to <b>FinPlan</b>. Choose a password to create your account.</>}</p> : <p className="small" style={{ marginTop: 0 }}>Sign in with your <b>FinPlan Cloud</b> email and password.</p>} invite={invite} focusPasskey={!!note && !invite} onDone={(e) => { if (invite) { stripInvite(); setInvite(null); } setNote(''); setWho(e); }} />
       )}
     </Frame>
   );

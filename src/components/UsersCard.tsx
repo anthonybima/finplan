@@ -58,7 +58,7 @@ export function UsersCard() {
         <div key={u.id} style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <div style={{ minWidth: 0 }}><b style={{ overflowWrap: 'anywhere' }}>{u.email}</b> <span className={`pill ${u.role === 'owner' ? 'good' : ''}`}>{u.role}</span>
-              <div className="small muted">Last active {when(u.last_seen)} · {u.rows} records · {size(u.bytes)}</div></div>
+              <div className="small muted">Last active {when(u.last_seen)} · {u.rows} records · {size(u.bytes)} · {u.passkeys ? `${u.passkeys} passkey${u.passkeys > 1 ? 's' : ''}` : 'no passkey'}</div></div>
             {u.role === 'member' && <div className="row">
               <button className="btn sm" disabled={busy} onClick={() => reset(u)}><KeyRound size={14} /> Reset password link</button>
               <button className="btn sm danger" onClick={() => setRm({ u, typed: '' })}><Trash2 size={14} /> Remove</button></div>}

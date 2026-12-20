@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import * as Srv from './serverCloud';
 
-export interface CloudUser { id: string; email: string; role: 'owner' | 'member'; created_at: string; last_seen: number | null; rows: number; bytes: number }
+export interface CloudUser { id: string; email: string; role: 'owner' | 'member'; created_at: string; last_seen: number | null; rows: number; bytes: number; passkeys: number }
 export interface CloudInvite { id: string; kind: 'invite' | 'reset'; email: string | null; created_at: number; expires_at: number; used_at: number | null; used_by: string | null; status: 'pending' | 'expired' | 'used' }
 export interface Link { id: string; url: string; expiresAt: number }
 

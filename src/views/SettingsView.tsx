@@ -10,6 +10,8 @@ import { ExportBackupModal, RestoreBackupButton } from '../components/Backup';
 import { YourDataCard } from '../components/YourData';
 import { UsersCard } from '../components/UsersCard';
 import { serverMode } from '../lib/serverCloud';
+import { PasskeyCard } from '../components/PasskeyCard';
+import { securityEnv } from '../lib/passkey';
 import { DevicesCard } from '../components/Devices';
 import type { ThisDevice } from '../lib/devices';
 import { Card, Field, toast } from '../components/ui';
@@ -30,6 +32,7 @@ export default function SettingsView({ data, update, onReset, session, onSignOut
     <>
       <div className="page-head"><div><h1>Settings</h1><div className="sub">Account, device, preferences, rules and backups</div></div></div>
       <SecurityCenter data={data} session={session} onPrivacy={(v) => set({ privacyNoProxy: v })} onBackup={() => setExporting(true)} />
+      {securityEnv() && <><div className="mt" /><PasskeyCard /></>}
       <div className="mt" />
       <AccountSettings session={session} onSignOut={onSignOut} onDeleted={onSignOut} />
       <div className="mt" />

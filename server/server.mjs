@@ -21,6 +21,10 @@
  *   GET  /api/health
  *   /mcp + /oauth/* + /.well-known/*          Claude connector (OAuth 2.1 + MCP)
  *
+ *   Passkeys (Face ID / fingerprint / Windows Hello via WebAuthn), step-up, per-user security rules, recovery codes:
+ *   POST /api/passkey/login/{options,verify} · POST /api/recovery/login (public) · GET /api/passkey · POST /api/passkey/register/{options,verify}
+ *   PATCH|DELETE /api/passkey/:id · POST /api/stepup/{passkey/options,passkey/verify,password} · GET|PUT /api/security · POST /api/security/ack · POST /api/recovery/generate
+ *
  *   GET  /api/invite/:code                   is an invite / reset link still usable → {valid, email?, reset?}
  *   GET|POST /api/admin/users|invites, DELETE /api/admin/invites/:id, DELETE /api/admin/users/:id {confirm: email},
  *   POST /api/admin/users/:id/reset            owner only: list users · invite someone (single-use link) · revoke · remove a member · password-reset link
@@ -92,8 +96,17 @@ const st = (sql) => { let s = stmts.get(sql); if (!s) stmts.set(sql, (s = db.pre
 const one = (sql, ...a) => st(sql).get(...a);
 const all = (sql, ...a) => st(sql).all(...a);
 const run = (sql, ...a) => st(sql).run(...a);
-if (!all('PRAGMA table_info(sessions)').some((c) => c.name === 'last_used')) db.exec(`ALTER TABLE sessions ADD COLUMN last_used INTEGER; UPDATE sessions SET last_used=${Date.now()}`); // older database
-if (!all('PRAGMA table_info(users)').some((c) => c.name === 'role')) db.exec(`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'`); // older database
+const addCol = (table, col, def) => { if (!all(`PRAGMA table_info(${table})`).some((c) => c.name === col)) { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`); return true; } return false; }; // older database
+if (addCol('sessions', 'last_used', 'INTEGER')) db.exec(`UPDATE sessions SET last_used=${Date.now()}`);
+addCol('users', 'role', "TEXT NOT NULL DEFAULT 'member'");
+addCol('users', 'webauthn_handle', 'TEXT');      // random per-user id for passkeys (not the uid, not the email)
+addCol('users', 'security', 'TEXT');             // per-user security rules (JSON; unset keys use SEC_DEFAULTS)
+addCol('sessions', 'stepup_at', 'INTEGER NOT NULL DEFAULT 0'); // last biometric / password confirmation
+db.exec(`CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, public_key TEXT NOT NULL, alg INTEGER NOT NULL, sign_count INTEGER NOT NULL DEFAULT 0, transports TEXT, name TEXT, created_at INTEGER NOT NULL, last_used INTEGER, backed_up INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS passkeys_uid ON passkeys(uid);
+CREATE TABLE IF NOT EXISTS recovery_codes (uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL, used_at INTEGER, PRIMARY KEY (uid, code_hash));
+CREATE TABLE IF NOT EXISTS sign_ins (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, at INTEGER NOT NULL, device TEXT, method TEXT, is_new INTEGER NOT NULL DEFAULT 0, sid TEXT, ack INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS sign_ins_uid ON sign_ins(uid, id)`);
 if (!one("SELECT 1 FROM users WHERE role='owner'")) run("UPDATE users SET role='owner' WHERE rowid=(SELECT MIN(rowid) FROM users)"); // the earliest account owns the server
 db.exec(`CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL DEFAULT 'invite', uid TEXT REFERENCES users(id) ON DELETE CASCADE, email TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, used_by TEXT)`); // kind: invite = new account · reset = new password for uid
 const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -197,9 +210,11 @@ const scrypt = (key, salt) => new Promise((res, rej) => crypto.scrypt(key, Buffe
 const same = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, 'hex'); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
 
-function newSession(uid) {
-  const token = crypto.randomBytes(32).toString('base64url');
-  run('INSERT INTO sessions (token_hash, uid, exp, created, last_used) VALUES (?,?,?,?,?)', sha(token), uid, Date.now() + SESSION_DAYS * 864e5, Date.now(), Date.now());
+/** A new session (signing in just confirmed the user, so stepup_at = now) + a coarse record of the device for the new-device alert. */
+function newSession(uid, req, method = 'password') {
+  const token = crypto.randomBytes(32).toString('base64url'), now = Date.now();
+  run('INSERT INTO sessions (token_hash, uid, exp, created, last_used, stepup_at) VALUES (?,?,?,?,?,?)', sha(token), uid, now + SESSION_DAYS * 864e5, now, now, now);
+  recordSignIn(uid, sha(token), method, req);
   return token;
 }
 
@@ -215,6 +230,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k);
   for (const [k, c] of codes) if (c.exp < now) codes.delete(k);
+  for (const [k, c] of chals) if (c.exp < now) chals.delete(k);
   for (const m of [uploads, snaps]) for (const [k, u] of m) if (u.exp < now) m.delete(k);
   run('DELETE FROM sessions WHERE exp<?', now); run('DELETE FROM oauth_tokens WHERE exp<?', now);
 }, 10 * 60e3).unref();
@@ -252,12 +268,13 @@ const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket.remote
 function auth(req, activity = true) { // activity=false: background polling must not keep the session alive
   const m = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(req.headers.authorization || '');
   const sid = m && sha(m[1]);
-  const s = sid && one('SELECT s.uid, s.exp, s.last_used, u.email, u.role FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
+  const s = sid && one('SELECT s.uid, s.exp, s.last_used, s.stepup_at, u.email, u.role, u.security FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
   if (!s || s.exp < Date.now()) throw new HttpError(401, 'Signed out. Sign in again.');
-  if (Date.now() - s.last_used > IDLE_MIN * 60e3) { run('DELETE FROM sessions WHERE token_hash=?', sid); throw new HttpError(401, 'Signed out after 1 hour without activity. Sign in again.'); }
-  if (activity && Date.now() - s.last_used > IDLE_MIN * 1e3) run('UPDATE sessions SET last_used=? WHERE token_hash=?', Date.now(), sid);
+  const sec = parseSec(s.security), idle = idleOf(sec);
+  if (Date.now() - s.last_used > idle * 60e3) { run('DELETE FROM sessions WHERE token_hash=?', sid); throw new HttpError(401, `Signed out after ${idle} minutes without activity. Sign in again.`); }
+  if (activity && Date.now() - s.last_used > idle * 1e3) run('UPDATE sessions SET last_used=? WHERE token_hash=?', Date.now(), sid);
   if (s.exp - Date.now() < (SESSION_DAYS / 2) * 864e5) run('UPDATE sessions SET exp=? WHERE token_hash=?', Date.now() + SESSION_DAYS * 864e5, sid); // sliding
-  return { uid: s.uid, email: s.email, role: s.role, sid };
+  return { uid: s.uid, email: s.email, role: s.role, sid, sec, stepup_at: s.stepup_at };
 }
 function cleanMeta(b) {
   const props = {};
@@ -305,11 +322,12 @@ async function handleAdmin(req, res, p, m, me) {
   if (limited(`adm:${me.uid}`, 120, 60e3)) throw new HttpError(429, 'Too many requests. Wait a minute.');
   const linkOut = (i) => ({ id: i.id, url: inviteLink(req, i.code), expiresAt: i.expiresAt });
   if (m === 'GET' && p === '/api/admin/users')
-    return send(res, 200, all('SELECT id, email, role, created FROM users ORDER BY rowid').map((u) => ({ id: u.id, email: u.email, role: u.role, created_at: u.created, last_seen: one('SELECT MAX(last_used) AS t FROM sessions WHERE uid=?', u.id).t || null, ...dataStats(u.id) })));
+    return send(res, 200, all('SELECT id, email, role, created FROM users ORDER BY rowid').map((u) => ({ id: u.id, email: u.email, role: u.role, created_at: u.created, last_seen: one('SELECT MAX(last_used) AS t FROM sessions WHERE uid=?', u.id).t || null, passkeys: one('SELECT COUNT(*) AS n FROM passkeys WHERE uid=?', u.id).n, ...dataStats(u.id) })));
   if (m === 'GET' && p === '/api/admin/invites')
     return send(res, 200, all(`SELECT i.id, i.kind, i.email, i.created_at, i.expires_at, i.used_at, i.uid, t.email AS user_email, b.email AS used_by_email FROM invites i LEFT JOIN users t ON t.id=i.uid LEFT JOIN users b ON b.id=i.used_by ORDER BY i.created_at DESC LIMIT 200`)
       .map((r) => ({ id: r.id, kind: r.kind, email: r.email || r.user_email || null, created_at: r.created_at, expires_at: r.expires_at, used_at: r.used_at, used_by: r.used_by_email || null, status: inviteStatus(r) })));
   if (m === 'POST' && p === '/api/admin/invites') {
+    requireStepUp(me);
     const b = await json(req); const email = b.email ? String(b.email).trim().toLowerCase() : null;
     if (email && !EMAIL.test(email)) throw new HttpError(400, 'Enter a valid email or leave it empty');
     if (email && one('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'This email already has an account');
@@ -324,6 +342,7 @@ async function handleAdmin(req, res, p, m, me) {
   if ((mm = /^\/api\/admin\/users\/([a-f0-9]{24})(\/reset)?$/.exec(p))) {
     const u = one('SELECT id, email, role FROM users WHERE id=?', mm[1]); if (!u) throw new HttpError(404, 'Not found');
     if (u.role === 'owner' || u.id === me.uid) throw new HttpError(403, 'The owner account cannot be changed here');
+    if ((m === 'POST' && mm[2]) || (m === 'DELETE' && !mm[2])) requireStepUp(me);
     if (m === 'POST' && mm[2]) { const b = await json(req); return send(res, 200, linkOut(mintInvite(me, { kind: 'reset', uid: u.id, email: u.email, days: b.days ?? 2 }))); }
     if (m === 'DELETE' && !mm[2]) {
       const b = await json(req); if (String(b.confirm || '').trim().toLowerCase() !== u.email) throw new HttpError(400, 'Type the user’s email to confirm');
@@ -390,7 +409,262 @@ async function verifyLogin(email, key, ip) {
     throw new HttpError(401, 'Wrong email or password');
   }
   if (u.fails) run('UPDATE users SET fails=0 WHERE id=?', u.id);
+  if (secOf(u.id).passkeyOnly) throw new HttpError(403, 'passkey_required'); // this account only signs in with a passkey (or a recovery code)
   return { uid: u.id, email };
+}
+
+/* ------------------------------------------------------------------ passkeys (WebAuthn) + per-user security rules */
+// Face ID / Touch ID / Windows Hello / Android fingerprint sign-in. No libraries: a minimal CBOR reader and node:crypto.
+// Only the public key is stored; the private key never leaves the user's device. User verification (biometric/PIN) is always required.
+const SEC_DEFAULTS = { passkeyPrompt: true, stepUp: true, passkeyOnly: false, idleMinutes: 60, newDeviceAlert: true };
+const IDLE_CHOICES = [15, 30, 60, 120];
+const parseSec = (json) => { let j = {}; try { j = JSON.parse(json || '{}'); } catch { /* defaults */ } return { ...SEC_DEFAULTS, ...j }; };
+const secOf = (uid) => parseSec(one('SELECT security FROM users WHERE id=?', uid)?.security);
+const idleOf = (sec) => Math.min(IDLE_MIN, sec.idleMinutes); // the lower of the server's limit (SESSION_IDLE_MIN) and the user's choice
+/** Sensitive actions need a confirmation (biometric or password) from the last `minutes`. `force` = even when the user switched the rule off. Client: 403 {error:'stepup'} → prompt → retry. */
+function requireStepUp(me, minutes = 5, force = false) {
+  if (!force && !me.sec.stepUp) return;
+  if (Date.now() - (me.stepup_at || 0) > minutes * 60e3) throw new HttpError(403, 'stepup');
+}
+
+/** "iPhone · Safari": a coarse label (OS + browser) from the User-Agent; no version, no IP. */
+function deviceLabel(ua = '') {
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
+  const br = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : '';
+  return [os, br].filter(Boolean).join(' · ') || 'Unknown device';
+}
+function recordSignIn(uid, sid, method, req) {
+  const device = deviceLabel(req?.headers?.['user-agent']);
+  const had = one('SELECT COUNT(*) AS n, SUM(device=?) AS same FROM sign_ins WHERE uid=?', device, uid);
+  run('INSERT INTO sign_ins (uid, at, device, method, is_new, sid) VALUES (?,?,?,?,?,?)', uid, Date.now(), device, method, had.n > 0 && !had.same ? 1 : 0, sid); // the first-ever sign-in is not "new"
+  run('DELETE FROM sign_ins WHERE uid=? AND id NOT IN (SELECT id FROM sign_ins WHERE uid=? ORDER BY id DESC LIMIT 200)', uid, uid);
+}
+
+/* ---- CBOR (RFC 8949): what attestationObject and COSE keys use. Maps come back as Map, byte strings as Buffer. */
+function cborDecode(buf, o = 0, depth = 0) {
+  if (depth > 16) throw new Error('cbor: too deep');
+  const need = (n) => { if (!(n >= 0) || o + n > buf.length) throw new Error('cbor: truncated'); };
+  need(1);
+  const ib = buf[o++], mt = ib >> 5, ai = ib & 31;
+  let n = ai;
+  if (ai >= 24 && ai <= 27) { const w = 1 << (ai - 24); need(w); n = w === 1 ? buf[o] : w === 2 ? buf.readUInt16BE(o) : w === 4 ? buf.readUInt32BE(o) : Number(buf.readBigUInt64BE(o)); if (mt !== 7) o += w; }
+  else if (ai > 27) throw new Error('cbor: indefinite lengths are not supported');
+  const sub = (len) => { need(len); const b = buf.subarray(o, o + len); o += len; return b; };
+  const item = () => { const r = cborDecode(buf, o, depth + 1); o = r.end; return r.value; };
+  let value;
+  switch (mt) {
+    case 0: value = n; break;
+    case 1: value = -1 - n; break;
+    case 2: value = Buffer.from(sub(n)); break;
+    case 3: value = sub(n).toString('utf8'); break;
+    case 4: { if (n > 4096) throw new Error('cbor: array too long'); value = []; for (let i = 0; i < n; i++) value.push(item()); break; }
+    case 5: { if (n > 4096) throw new Error('cbor: map too long'); value = new Map(); for (let i = 0; i < n; i++) { const k = item(); value.set(k, item()); } break; }
+    case 7:
+      if (ai === 20 || ai === 21) value = ai === 21; else if (ai === 22) value = null; else if (ai === 23) value = undefined;
+      else if (ai === 26) { value = buf.readFloatBE(o); o += 4; } else if (ai === 27) { value = buf.readDoubleBE(o); o += 8; } else throw new Error('cbor: unsupported simple value');
+      break;
+    default: throw new Error('cbor: unsupported type');
+  }
+  return { value, end: o };
+}
+/** authenticatorData: rpIdHash(32) flags(1) signCount(4) [aaguid(16) credIdLen(2) credId COSE-key] [extensions]. */
+function parseAuthData(b) {
+  if (!Buffer.isBuffer(b) || b.length < 37) throw new Error('authData too short');
+  const flags = b[32], r = { rpIdHash: b.subarray(0, 32), up: !!(flags & 1), uv: !!(flags & 4), be: !!(flags & 8), bs: !!(flags & 16), at: !!(flags & 64), counter: b.readUInt32BE(33), cred: null };
+  if (r.at) {
+    if (b.length < 55) throw new Error('authData truncated');
+    const len = b.readUInt16BE(53); if (b.length < 55 + len) throw new Error('authData truncated');
+    const key = cborDecode(b, 55 + len);
+    if (!(key.value instanceof Map)) throw new Error('credential key is not a COSE map');
+    r.cred = { id: b.subarray(55, 55 + len), cose: key.value };
+  }
+  return r;
+}
+/** COSE public key → {alg, pem (SPKI)}: ES256 (-7, P-256), EdDSA (-8, Ed25519), RS256 (-257, ≥2048 bits). Anything else is refused. */
+function coseKey(m) {
+  const kty = m.get(1), alg = m.get(3), crv = m.get(-1);
+  const g = (k) => { const v = m.get(k); if (!Buffer.isBuffer(v) || !v.length) throw new Error('bad COSE key'); return v.toString('base64url'); };
+  const jwk = kty === 2 && alg === -7 && crv === 1 ? { kty: 'EC', crv: 'P-256', x: g(-2), y: g(-3) }
+    : kty === 1 && alg === -8 && crv === 6 ? { kty: 'OKP', crv: 'Ed25519', x: g(-2) }
+    : kty === 3 && alg === -257 ? { kty: 'RSA', n: g(-1), e: g(-2) } : null;
+  if (!jwk) throw new Error('unsupported key type');
+  const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+  if (kty === 3 && key.asymmetricKeyDetails.modulusLength < 2048) throw new Error('RSA key too small');
+  return { alg, pem: key.export({ type: 'spki', format: 'pem' }) };
+}
+const sigOk = (pem, alg, data, sig) => {
+  const key = crypto.createPublicKey(pem);
+  return alg === -7 ? crypto.verify('sha256', data, { key, dsaEncoding: 'der' }, sig) : alg === -257 ? crypto.verify('sha256', data, key, sig) : crypto.verify(null, data, key, sig);
+};
+
+/* ---- challenges: server-issued, single use, short-lived, bound to a user + session (register, step-up) or to nobody (sign-in) */
+const CHAL_TTL = Number(process.env.PASSKEY_CHALLENGE_MS) || 5 * 60e3;
+const chals = new Map(); // challenge → {kind, uid?, sid?, exp}
+function newChallenge(kind, bind = {}) {
+  if (chals.size > 20000) throw new HttpError(429, 'Busy. Try again in a few minutes.');
+  const c = b64url(crypto.randomBytes(32)); chals.set(c, { kind, ...bind, exp: Date.now() + CHAL_TTL }); return c;
+}
+const takeChallenge = (c, kind, bind = {}) => { const v = chals.get(c); chals.delete(c); return !!v && v.exp > Date.now() && v.kind === kind && Object.entries(bind).every(([k, x]) => v[k] === x); };
+
+const PK_ORIGINS = (process.env.PASSKEY_ORIGINS || '').split(/[,;\s]+/).map((x) => x.replace(/\/$/, '')).filter(Boolean);
+const rpIdOf = (origin) => process.env.PASSKEY_RP_ID || new URL(origin).hostname;
+const originOk = (req, origin) => origin === originOf(req) || PK_ORIGINS.includes(origin);
+const b64 = (s) => { if (typeof s !== 'string' || s.length > 20000) throw new Error('bad base64url'); return Buffer.from(s, 'base64url'); };
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
+
+/** The checks every WebAuthn ceremony shares: clientDataJSON (type, challenge, origin) and authenticatorData (rpIdHash, UP, UV). `o.auth(response)` picks the authenticatorData bytes. */
+function ceremony(req, c, o) {
+  const no = (why) => { audit(o.bind?.uid ?? null, 'passkey.reject', { type: o.type, why }); throw new HttpError(o.status, o.msg); };
+  try {
+    const resp = c.response, raw = b64(resp.clientDataJSON), cd = JSON.parse(raw.toString('utf8')), authBuf = o.auth(resp), ad = parseAuthData(authBuf);
+    if (cd.type !== o.type) no('type');
+    if (typeof cd.challenge !== 'string' || !takeChallenge(cd.challenge, o.kind, o.bind)) no('challenge');
+    if (cd.crossOrigin === true || typeof cd.origin !== 'string' || !originOk(req, cd.origin)) no('origin');
+    if (!ad.rpIdHash.equals(sha256(rpIdOf(cd.origin)))) no('rpId');
+    if (!ad.up) no('user presence');
+    if (!ad.uv) no('user verification'); // biometric / PIN is mandatory
+    return { raw, authBuf, ad };
+  } catch (e) { if (e instanceof HttpError) throw e; return no('malformed'); }
+}
+const CRED_ID = /^[A-Za-z0-9_-]{1,512}$/;
+const TRANSPORTS = ['internal', 'usb', 'nfc', 'ble', 'hybrid', 'smart-card'];
+const rpOf = (req) => rpIdOf(originOf(req));
+
+/** Registration: the new credential (attestation 'none' or anything: the statement is not needed) → a stored passkey. */
+function registerPasskey(req, me, b) {
+  const c = b.credential, bad = (m = 'Passkey was not accepted') => new HttpError(400, m);
+  if (!isObj(c) || !isObj(c.response)) throw bad();
+  const { ad } = ceremony(req, c, { type: 'webauthn.create', kind: 'reg', bind: { uid: me.uid, sid: me.sid }, status: 400, msg: 'Passkey was not accepted', auth: (r) => cborDecode(b64(r.attestationObject)).value.get('authData') });
+  let key; try { key = coseKey(ad.cred.cose); } catch { throw bad('This device’s passkey type is not supported'); }
+  const id = b64url(ad.cred.id);
+  if (c.id !== id || !CRED_ID.test(id)) throw bad();
+  if (one('SELECT COUNT(*) AS n FROM passkeys WHERE uid=?', me.uid).n >= 10) throw bad('You can have up to 10 passkeys. Remove one first.');
+  const name = String(b.name || '').trim().slice(0, 60) || deviceLabel(req.headers['user-agent']);
+  const transports = (Array.isArray(c.response.transports) ? c.response.transports : []).filter((t) => TRANSPORTS.includes(t)).join(',');
+  try { run('INSERT INTO passkeys (id, uid, public_key, alg, sign_count, transports, name, created_at, backed_up) VALUES (?,?,?,?,?,?,?,?,?)', id, me.uid, key.pem, key.alg, ad.counter, transports, name, Date.now(), ad.bs ? 1 : 0); }
+  catch { throw new HttpError(409, 'This passkey is already registered'); }
+  audit(me.uid, 'passkey.register', { id, name, alg: key.alg, synced: ad.bs });
+  return passkeyOut(one('SELECT * FROM passkeys WHERE id=?', id));
+}
+/** A sign-in / step-up assertion → the passkey row. Signature, counter and (when given) the owner are all checked; the challenge is spent either way. */
+function verifyAssertion(req, c, kind, bind, uid) {
+  if (!isObj(c) || !isObj(c.response)) throw new HttpError(400, 'Bad request');
+  const fail = (why, pk) => { audit(pk?.uid ?? null, 'passkey.reject', { why }); throw new HttpError(401, 'Passkey sign-in failed'); };
+  const pk = CRED_ID.test(String(c.id)) ? one('SELECT * FROM passkeys WHERE id=?', c.id) : null;
+  const bucket = `pkc:${String(c.id).slice(0, 80)}`, b = buckets.get(bucket); // per credential: only FAILED attempts count
+  if (b && b.reset > Date.now() && b.n >= 20) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
+  try {
+    const { ad, raw, authBuf } = ceremony(req, c, { type: 'webauthn.get', kind, bind, status: 401, msg: 'Passkey sign-in failed', auth: (r) => b64(r.authenticatorData) });
+    if (!pk || (uid && pk.uid !== uid)) fail('unknown credential', pk);
+    const handle = c.response.userHandle;
+    if (handle && handle !== one('SELECT webauthn_handle FROM users WHERE id=?', pk.uid)?.webauthn_handle) fail('user handle', pk);
+    let ok = false; try { ok = sigOk(pk.public_key, pk.alg, Buffer.concat([authBuf, sha256(raw)]), b64(c.response.signature)); } catch { /* bad signature bytes */ }
+    if (!ok) fail('signature', pk);
+    if (pk.sign_count > 0 && ad.counter > 0 && ad.counter <= pk.sign_count) { audit(pk.uid, 'passkey.clone_suspected', { id: pk.id, was: pk.sign_count, got: ad.counter }); fail('counter', pk); }
+    run('UPDATE passkeys SET sign_count=?, last_used=?, backed_up=? WHERE id=?', Math.max(pk.sign_count, ad.counter), Date.now(), ad.bs ? 1 : 0, pk.id);
+    return pk;
+  } catch (e) { if (e.status === 401) limited(bucket, 20); throw e; }
+}
+const passkeyOut = (r) => ({ id: r.id, name: r.name, created_at: r.created_at, last_used: r.last_used, backed_up: !!r.backed_up, transports: r.transports ? r.transports.split(',') : [] });
+const myPasskeys = (uid) => all('SELECT * FROM passkeys WHERE uid=? ORDER BY created_at', uid);
+
+const FAKE_KEY = crypto.randomBytes(32); // an unknown email gets a stable fake credential id, so "does this email have a passkey" is not revealed
+const requestOptions = (rows, challenge, rpId) => ({ challenge, rpId, userVerification: 'required', timeout: 60000, allowCredentials: rows.map((r) => ({ type: 'public-key', id: r.id })) });
+
+/* ---- recovery codes: 10 one-time codes, only their hashes are stored */
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const codeHash = (c) => sha(String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+const recoveryLeft = (uid) => one('SELECT COUNT(*) AS n FROM recovery_codes WHERE uid=? AND used_at IS NULL', uid).n;
+function newRecoveryCodes(uid) {
+  const codes = Array.from({ length: 10 }, () => Array.from(crypto.randomBytes(16), (x) => CODE_CHARS[x % 32]).join('').replace(/(.{4})(?=.)/g, '$1-'));
+  tx(() => { run('DELETE FROM recovery_codes WHERE uid=?', uid); for (const c of codes) run('INSERT INTO recovery_codes (uid, code_hash) VALUES (?,?)', uid, codeHash(c)); });
+  audit(uid, 'recovery.generate', {});
+  return codes;
+}
+
+/** Public endpoints: passkey sign-in and recovery-code sign-in. Returns null when the path is not one of them. */
+async function handlePublicAuth(req, res, p, m, ip) {
+  if (m !== 'POST') return null;
+  if (p === '/api/passkey/login/options') {
+    if (limited(`pk:${ip}`, 60)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
+    const email = String((await json(req))?.email || '').trim().toLowerCase(), known = EMAIL.test(email);
+    const u = known ? one('SELECT id FROM users WHERE email=?', email) : null;
+    let rows = u ? myPasskeys(u.id) : [];
+    if (known && !rows.length) rows = [{ id: b64url(crypto.createHmac('sha256', FAKE_KEY).update(email).digest()) }];
+    return send(res, 200, requestOptions(rows, newChallenge('login'), rpOf(req)));
+  }
+  if (p === '/api/passkey/login/verify') {
+    if (limited(`pk:${ip}`, 60)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
+    const pk = verifyAssertion(req, (await json(req)).credential, 'login', {}, null);
+    const u = one('SELECT email, role FROM users WHERE id=?', pk.uid);
+    audit(pk.uid, 'passkey.login', { id: pk.id });
+    return send(res, 200, { token: newSession(pk.uid, req, 'passkey'), email: u.email, role: u.role });
+  }
+  if (p === '/api/recovery/login') {
+    const b = await json(req), email = String(b.email || '').trim().toLowerCase();
+    if (limited(`rec:${ip}`, 10) || limited(`rece:${email}`, 10)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
+    const u = EMAIL.test(email) && one('SELECT id, role FROM users WHERE email=?', email);
+    if (!u || run('UPDATE recovery_codes SET used_at=? WHERE uid=? AND code_hash=? AND used_at IS NULL', Date.now(), u.id, codeHash(b.code)).changes !== 1) throw new HttpError(401, 'Wrong email or recovery code');
+    audit(u.id, 'recovery.login', { left: recoveryLeft(u.id) });
+    return send(res, 200, { token: newSession(u.id, req, 'recovery'), email, role: u.role, reenroll: true, recoveryLeft: recoveryLeft(u.id) });
+  }
+  return null;
+}
+
+/** Signed-in endpoints: own passkeys, step-up, security rules, recovery codes. */
+async function handleSecurity(req, res, p, m, me, ip) {
+  if (limited(`sec:${me.uid}`, 120, 60e3)) throw new HttpError(429, 'Too many requests. Wait a minute.');
+  const confirmed = () => { run('UPDATE sessions SET stepup_at=? WHERE token_hash=?', Date.now(), me.sid); audit(me.uid, 'stepup', {}); return send(res, 200, { ok: true }); };
+  let mm;
+  if (m === 'GET' && p === '/api/passkey') return send(res, 200, myPasskeys(me.uid).map(passkeyOut));
+  if (m === 'POST' && p === '/api/passkey/register/options') {
+    requireStepUp(me, 10, true);
+    const u = one('SELECT email, name, webauthn_handle FROM users WHERE id=?', me.uid);
+    const handle = u.webauthn_handle || (() => { const h = b64url(crypto.randomBytes(32)); run('UPDATE users SET webauthn_handle=? WHERE id=?', h, me.uid); return h; })();
+    return send(res, 200, { rp: { id: rpOf(req), name: 'FinPlan' }, user: { id: handle, name: u.email, displayName: u.name || u.email }, challenge: newChallenge('reg', { uid: me.uid, sid: me.sid }),
+      pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: 'public-key', alg })), authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+      excludeCredentials: myPasskeys(me.uid).map((r) => ({ type: 'public-key', id: r.id, ...(r.transports ? { transports: r.transports.split(',') } : {}) })), attestation: 'none', timeout: 60000 });
+  }
+  if (m === 'POST' && p === '/api/passkey/register/verify') { requireStepUp(me, 10, true); return send(res, 200, registerPasskey(req, me, await json(req))); }
+  if ((mm = /^\/api\/passkey\/([A-Za-z0-9_-]{1,512})$/.exec(p)) && (m === 'PATCH' || m === 'DELETE')) {
+    const pk = one('SELECT id, uid FROM passkeys WHERE id=? AND uid=?', mm[1], me.uid); if (!pk) throw new HttpError(404, 'Not found');
+    if (m === 'PATCH') {
+      const name = String((await json(req)).name || '').trim().slice(0, 60); if (!name) throw new HttpError(400, 'Give it a name');
+      run('UPDATE passkeys SET name=? WHERE id=?', name, pk.id); return send(res, 200, { ok: true });
+    }
+    requireStepUp(me, 5, true);
+    if (me.sec.passkeyOnly && myPasskeys(me.uid).length <= 1) throw new HttpError(409, 'This is your last passkey and passkey-only sign-in is on. Turn it off first.');
+    run('DELETE FROM passkeys WHERE id=?', pk.id); audit(me.uid, 'passkey.delete', { id: pk.id });
+    return send(res, 200, { ok: true });
+  }
+  if (m === 'POST' && p === '/api/stepup/passkey/options') return send(res, 200, requestOptions(myPasskeys(me.uid), newChallenge('stepup', { uid: me.uid, sid: me.sid }), rpOf(req)));
+  if (m === 'POST' && p === '/api/stepup/passkey/verify') {
+    if (limited(`pk:${ip}`, 60)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
+    verifyAssertion(req, (await json(req)).credential, 'stepup', { uid: me.uid, sid: me.sid }, me.uid); return confirmed();
+  }
+  if (m === 'POST' && p === '/api/stepup/password') { await verifyLogin(me.email, (await json(req)).key, ip); return confirmed(); }
+  if (m === 'GET' && p === '/api/security') {
+    return send(res, 200, { rules: me.sec, defaults: SEC_DEFAULTS, idleChoices: IDLE_CHOICES, idleMax: IDLE_MIN, idleEffective: idleOf(me.sec), passkeys: myPasskeys(me.uid).length, recoveryLeft: recoveryLeft(me.uid),
+      recent: all('SELECT at, device, method, is_new, sid FROM sign_ins WHERE uid=? ORDER BY id DESC LIMIT 10', me.uid).map((r) => ({ at: r.at, device: r.device, method: r.method, isNew: !!r.is_new, current: r.sid === me.sid })),
+      alerts: me.sec.newDeviceAlert ? all('SELECT at, device, method FROM sign_ins WHERE uid=? AND is_new=1 AND ack=0 AND sid<>? ORDER BY id DESC LIMIT 5', me.uid, me.sid) : [] });
+  }
+  if (m === 'POST' && p === '/api/security/ack') { run('UPDATE sign_ins SET ack=1 WHERE uid=?', me.uid); return send(res, 200, { ok: true }); }
+  if (m === 'PUT' && p === '/api/security') {
+    requireStepUp(me, 5, true);
+    const b = await json(req), next = { ...me.sec };
+    for (const k of Object.keys(SEC_DEFAULTS)) if (k in b) {
+      if (k === 'idleMinutes' ? !IDLE_CHOICES.includes(b[k]) : typeof b[k] !== 'boolean') throw new HttpError(400, `Bad value for ${k}`);
+      next[k] = b[k];
+    }
+    if (next.passkeyOnly && !me.sec.passkeyOnly) { // never lock the account owner out
+      const n = myPasskeys(me.uid).length;
+      if (n < 1 || (n < 2 && !recoveryLeft(me.uid))) throw new HttpError(409, 'Add a second passkey or generate recovery codes first');
+    }
+    run('UPDATE users SET security=? WHERE id=?', JSON.stringify(next), me.uid); audit(me.uid, 'security.update', next);
+    return send(res, 200, { rules: next, idleEffective: idleOf(next) });
+  }
+  if (m === 'POST' && p === '/api/recovery/generate') { requireStepUp(me, 5, true); return send(res, 200, { codes: newRecoveryCodes(me.uid) }); }
+  throw new HttpError(404, 'Not found');
 }
 
 /* ------------------------------------------------------------------ OAuth 2.1 + MCP (FinPlan Cloud as a Claude connector) */
@@ -812,6 +1086,7 @@ async function handlePluang(req, res, p, m, me) {
     const err = await plFinish(q, me.uid);
     return send(res, err ? 400 : 200, err ? { error: err } : { connected: true });
   }
+  if (m === 'POST' && (p === '/api/pluang/connect' || p === '/api/pluang/disconnect')) requireStepUp(me);
   if (m === 'POST' && p === '/api/pluang/connect') { if (limited(`plc:${me.uid}`, 10, 10 * 60e3)) throw new HttpError(429, 'Too many sign-in attempts'); return send(res, 200, await plConnect(me.uid, originOf(req))); }
   if (m === 'POST' && p === '/api/pluang/call') { const b = await json(req); return send(res, 200, await plCall(me.uid, b.tool, b.args)); }
   if (m === 'POST' && p === '/api/pluang/disconnect') { await plDisconnect(me.uid); return send(res, 200, { ok: true }); }
@@ -849,7 +1124,7 @@ async function handle(req, res) {
       if (reset) { // a link from the owner sets a new password; every old session and connector token ends
         tx(() => { claim(); run('UPDATE users SET salt=?, hash=?, fails=0, lock_until=0 WHERE id=?', salt, hash, inv.uid); run('DELETE FROM sessions WHERE uid=?', inv.uid); run('DELETE FROM oauth_tokens WHERE uid=?', inv.uid); });
         audit(inv.uid, 'user.reset.use', { id: inv.id });
-        return send(res, 200, { token: newSession(inv.uid), email });
+        return send(res, 200, { token: newSession(inv.uid, req), email });
       }
       try {
         tx(() => {
@@ -860,19 +1135,21 @@ async function handle(req, res) {
       } catch (e) { throw e instanceof HttpError ? e : new HttpError(409, 'This email already has an account. Sign in instead.'); }
       if (inv) audit(id, 'invite.use', { id: inv.id, email });
       console.log(`signup ${id}`);
-      return send(res, 200, { token: newSession(id), email });
+      return send(res, 200, { token: newSession(id, req), email });
     }
     const who = await verifyLogin(email, b.key, ip);
-    return send(res, 200, { token: newSession(who.uid), email });
+    return send(res, 200, { token: newSession(who.uid, req), email });
   }
 
+  const pub = await handlePublicAuth(req, res, p, m, ip); if (pub !== null) return pub; // passkey sign-in, recovery code
   if (m === 'GET' && p === '/api/pluang/callback') return plCallback(res, url.searchParams, ip); // browser redirect from Pluang: no Bearer, validated by state
 
   const me = auth(req, !(m === 'GET' && p === '/api/data/rev'));
   if (p.startsWith('/api/pluang/')) return handlePluang(req, res, p, m, me);
   if (p.startsWith('/api/admin/')) return handleAdmin(req, res, p, m, me);
+  if (/^\/api\/(passkey|stepup|security|recovery)(\/|$)/.test(p)) return handleSecurity(req, res, p, m, me, ip);
   if (m === 'POST' && p === '/api/logout') { run('DELETE FROM sessions WHERE token_hash=?', me.sid); return send(res, 200, { ok: true }); }
-  if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, role: me.role, ...usage(me.uid) });
+  if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, role: me.role, idleMinutes: idleOf(me.sec), ...usage(me.uid) });
   if (m === 'POST' && p === '/api/password') {
     if (limited(`auth:${ip}`)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
     const b = await json(req); const u = one('SELECT salt, hash FROM users WHERE id=?', me.uid);
@@ -881,11 +1158,12 @@ async function handle(req, res) {
     const salt = crypto.randomBytes(16).toString('hex'), hash = await scrypt(b.newKey, salt);
     run('UPDATE users SET salt=?, hash=? WHERE id=?', salt, hash, me.uid);
     run('DELETE FROM sessions WHERE uid=?', me.uid); run('DELETE FROM oauth_tokens WHERE uid=?', me.uid);
-    return send(res, 200, { token: newSession(me.uid) });
+    return send(res, 200, { token: newSession(me.uid, req) });
   }
 
   if (p === '/api/data' || p === '/api/data/rev' || p === '/api/data/export') {
     if (m === 'GET' && p === '/api/data/rev') return send(res, 200, { rev: revOf(me.uid) });
+    if ((m === 'GET' && p === '/api/data/export') || (m === 'DELETE' && p === '/api/data')) requireStepUp(me); // export everything / wipe everything
     if (m === 'GET' && p === '/api/data/export') {
       const d = readData(me.uid).data; if (!d) throw new HttpError(404, 'No data yet');
       return send(res, 200, d, 'application/json', { 'Content-Disposition': `attachment; filename=finplan-${new Date().toISOString().slice(0, 10)}.json` });

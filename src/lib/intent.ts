@@ -16,7 +16,8 @@ export type Intent =
   | { t: 'txnScan' }                                                          // Transactions: open Scan receipt
   | { t: 'txnSearch'; q: string }                                             // Transactions: prefill the search box
   | { t: 'market'; symbol: string }                                           // Markets: open this symbol
-  | { t: 'inviteUser' };                                                      // Settings: open the owner's invite form
+  | { t: 'inviteUser' }                                                       // Settings: open the owner's invite form
+  | { t: 'security'; add?: boolean };                                         // Settings: scroll to Sign-in security (and add a passkey)
 
 export type IntentKind = Intent['t'];
 const TTL = 5000;

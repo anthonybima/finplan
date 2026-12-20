@@ -16,7 +16,7 @@ import { isLoan, counterpartyOf, directionOf } from './loans';
 
 export type Group = 'Recent' | 'Pages' | 'Actions' | 'Accounts' | 'Holdings' | 'Goals' | 'Transactions' | 'Markets';
 export const GROUP_ORDER: Group[] = ['Recent', 'Pages', 'Actions', 'Accounts', 'Holdings', 'Goals', 'Transactions', 'Markets'];
-export type DoKind = 'addAccount' | 'addLoanTo' | 'addLoanFrom' | 'addTxn' | 'scanReceipt' | 'import' | 'estatement' | 'monthly' | 'refreshPrices' | 'syncPluang' | 'newPortfolio' | 'exportPortfolioXlsx' | 'exportPortfolioPdf' | 'exportTxnsXlsx' | 'askClaude' | 'phoneView' | 'inviteUser' | 'lock' | 'signOut';
+export type DoKind = 'addAccount' | 'addLoanTo' | 'addLoanFrom' | 'addTxn' | 'scanReceipt' | 'import' | 'estatement' | 'monthly' | 'refreshPrices' | 'syncPluang' | 'newPortfolio' | 'exportPortfolioXlsx' | 'exportPortfolioPdf' | 'exportTxnsXlsx' | 'askClaude' | 'phoneView' | 'inviteUser' | 'addPasskey' | 'securitySettings' | 'lock' | 'signOut';
 /** What Enter does. */
 export type Act =
   | { t: 'page'; page: Page; tab?: string }
@@ -113,7 +113,7 @@ export function suggestions(items: Item[], ids: string[] | undefined): Result[] 
 /** Digit runs of 8+ (account numbers) in a label become "···1234": the full number is never shown or searched. */
 export const maskNumbers = (s: string) => s.replace(/\d[\d\s-]{6,}\d/g, (m) => refOf(m.replace(/\D/g, '')) || '');
 
-const ACTIONS: { what: DoKind; label: string; words: string; owner?: boolean }[] = [
+const ACTIONS: { what: DoKind; label: string; words: string; owner?: boolean; passkey?: boolean }[] = [
   { what: 'addAccount', label: 'Add account', words: 'new tambah akun rekening bank' },
   { what: 'addLoanTo', label: 'Add loan to someone (piutang)', words: 'lend lent pinjamkan piutang loan given' },
   { what: 'addLoanFrom', label: 'Add loan from someone (utang)', words: 'borrow borrowed utang hutang pinjam loan' },
@@ -131,6 +131,8 @@ const ACTIONS: { what: DoKind; label: string; words: string; owner?: boolean }[]
   { what: 'askClaude', label: 'Ask Claude', words: 'ai chat tanya' },
   { what: 'phoneView', label: 'Toggle phone view', words: 'mobile desktop layout tampilan' },
   { what: 'inviteUser', label: 'Invite a user', words: 'invite undang user pengguna akun account link member family keluarga', owner: true },
+  { what: 'addPasskey', label: 'Add passkey (Face ID / fingerprint)', words: 'biometric face id touch id fingerprint windows hello sidik jari login masuk security keamanan', passkey: true },
+  { what: 'securitySettings', label: 'Security settings', words: 'passkey recovery codes sign-in rules step-up keamanan pengaturan sandi password', passkey: true },
   { what: 'lock', label: 'Lock', words: 'kunci' },
   { what: 'signOut', label: 'Sign out', words: 'logout keluar' },
 ];
@@ -138,7 +140,7 @@ const ACTIONS: { what: DoKind; label: string; words: string; owner?: boolean }[]
 const fmtAmt = (n: number) => new Intl.NumberFormat('id-ID').format(Math.round(n));
 
 /** Everything the search can find, from the app's data. Transactions: the latest `txns` only. */
-export function buildItems(d: AppData, o: { txns?: number; owner?: boolean } = {}): Item[] {
+export function buildItems(d: AppData, o: { txns?: number; owner?: boolean; passkey?: boolean } = {}): Item[] {
   const out: Item[] = [];
   const acctName = new Map(d.accounts.map((a) => [a.id, maskNumbers(a.name)]));
 
@@ -146,7 +148,7 @@ export function buildItems(d: AppData, o: { txns?: number; owner?: boolean } = {
   const fx = usedCurrencies(d).length > 0;
   for (const [tab, t] of Object.entries(WEALTH_TABS)) if (tab !== 'rates' || fx) out.push({ id: `page:wealth:${tab}`, group: 'Pages', title: `Portfolio · ${t.label}`, keywords: t.words, act: { t: 'page', page: 'wealth', tab } });
 
-  for (const a of ACTIONS) if (!a.owner || o.owner) out.push({ id: `act:${a.what}`, group: 'Actions', title: a.label, keywords: a.words, act: { t: 'do', what: a.what } });
+  for (const a of ACTIONS) if ((!a.owner || o.owner) && (!a.passkey || o.passkey)) out.push({ id: `act:${a.what}`, group: 'Actions', title: a.label, keywords: a.words, act: { t: 'do', what: a.what } });
 
   for (const a of d.accounts) {
     const ref = a.ref || refOf(a.accountNo), last4 = ref ? ref.replace(/^···/, '') : '';
