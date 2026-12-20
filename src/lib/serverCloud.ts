@@ -51,12 +51,18 @@ export async function call(path: string, init: RequestInit = {}, authed = true):
   return r;
 }
 
-export async function health(): Promise<{ ok: boolean; signup: boolean } | null> {
+export async function health(): Promise<{ ok: boolean; signup: boolean; invite?: boolean } | null> {
   try { const r = await fetch(`${API}/health`, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; }
 }
-export async function signIn(email: string, password: string, create = false): Promise<string> {
+/** What an invite or password-reset link (?invite=…) is good for: {valid, email?: locked to this email, reset?: sets a new password for an existing account}. */
+export interface InviteInfo { valid: boolean; email?: string; reset?: boolean }
+export async function inviteInfo(code: string): Promise<InviteInfo> {
+  try { const r = await fetch(`${API}/invite/${encodeURIComponent(code)}`, { cache: 'no-store' }); return r.ok ? await r.json() : { valid: false }; } catch { throw new Error('Can’t reach FinPlan Cloud. Check your internet connection.'); }
+}
+/** Sign in, or (create) sign up; `invite` = the code from an invite / reset link. */
+export async function signIn(email: string, password: string, create = false, invite?: string): Promise<string> {
   const key = await loginKey(email, password);
-  const j = await (await call(create ? '/signup' : '/login', { method: 'POST', body: JSON.stringify({ email: email.trim(), key }) }, false)).json();
+  const j = await (await call(create ? '/signup' : '/login', { method: 'POST', body: JSON.stringify({ email: email.trim(), key, ...(invite ? { invite } : {}) }) }, false)).json();
   setSession({ token: j.token, email: j.email });
   try { localStorage.setItem(K_LAST, j.email); } catch { /* */ }
   return j.email;

@@ -209,6 +209,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         (async () => { if (await pluangConnectorAvailable()) await pullPluangConnector(); else { const x = await syncPluangInto(update, data.settings.usdIdr); toast(`Pluang synced: ${x.summary.positions} positions`); } })()
           .catch((e: any) => { toast(e?.message || 'Pluang sync failed: connect it first'); go('connections'); });
         break;
+      case 'inviteUser': go('settings'); sendIntent({ t: 'inviteUser' }); break;
       case 'askClaude': go('ask'); break;
       case 'phoneView': setViewMode(viewMode === 'phone' ? 'auto' : 'phone'); break;
       case 'lock': onLock(); break;

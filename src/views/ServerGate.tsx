@@ -6,7 +6,7 @@ import { copySecrets, setSecretNamespace } from '../lib/secure';
 import * as Srv from '../lib/serverCloud';
 import { identify, loadServerData, saveServerData, ServerSync, type ServerData } from '../lib/serverData';
 import { useAutoLock } from '../lib/useAutoLock';
-import { CloudSignIn } from '../components/CloudSignIn';
+import { CloudSignIn, type InviteLink } from '../components/CloudSignIn';
 import { ConnectorHelp } from '../components/YourData';
 import { Logo, ToastHost } from '../components/ui';
 import type { AppData } from '../lib/types';
@@ -14,6 +14,10 @@ import type { AppData } from '../lib/types';
 const IDLE_MIN = 60, IDLE_MSG = 'Signed out after 1 hour without activity. Sign in again.', K_ACTIVE = 'finplan.lastActive';
 const lastActive = () => Number(localStorage.getItem(K_ACTIVE)) || Date.now();
 const touch = () => { try { localStorage.setItem(K_ACTIVE, String(Date.now())); } catch { /* */ } };
+
+/** ?invite=… in the address: the code, then (once looked up) what it is good for. The code is removed from the address as soon as it has been used or found useless. */
+const inviteCode = () => new URLSearchParams(location.search).get('invite');
+const stripInvite = () => { const u = new URL(location.href); u.searchParams.delete('invite'); history.replaceState(null, '', u.pathname + u.search + u.hash); };
 
 interface Live { sync: ServerSync; session: Session; initial: AppData | null }
 const Frame = ({ children }: { children: React.ReactNode }) => (
@@ -33,11 +37,20 @@ export default function ServerGate() {
   const [boot, setBoot] = useState<{ rev: number; session: Session } | null>(null); // signed in, server has no data
   const [uploaded, setUploaded] = useState<{ start: ServerData; session: Session; from: Local } | null>(null);
   const [live, setLive] = useState<Live | null>(null);
+  const [invite, setInvite] = useState<InviteLink | null>(null);
   const liveRef = useRef(live); liveRef.current = live;
 
   const check = useCallback(() => { setWho(undefined); identify().then(setWho, (e) => { setNote(claude || !(e instanceof Srv.CloudAuthError) ? e.message : ''); setWho(null); }); }, [claude]);
   useEffect(() => { // website: a session left idle for over an hour is ended before anything loads
     if (!claude && Srv.session() && Date.now() - lastActive() > IDLE_MIN * 60_000) Srv.signOut().then(() => { setNote(IDLE_MSG); setWho(null); }); else check();
+  }, []);
+
+  useEffect(() => { // an invite link: look it up and open the sign-up form for it
+    const code = inviteCode(); if (!code || claude) return;
+    Srv.inviteInfo(code).then((i) => {
+      if (i.valid) setInvite({ code, email: i.email, reset: i.reset });
+      else { setNote('This invite link is invalid, expired or already used. Ask the owner for a new one.'); stripInvite(); }
+    }, (e) => setNote(e.message));
   }, []);
 
   const leave = useCallback(async (msg = '', quiet = false) => {
@@ -109,7 +122,7 @@ export default function ServerGate() {
         <p className="small muted">Inside Claude, FinPlan signs in through the <b>FinPlan Cloud</b> connector, with no password here.</p>
         <button className="btn primary" style={{ width: '100%' }} onClick={() => { setNote(''); check(); }}>Try again</button>
       </>) : (
-        <CloudSignIn intro={note ? <p className="small" style={{ marginTop: 0 }}>{note}</p> : <p className="small" style={{ marginTop: 0 }}>Sign in with your <b>FinPlan Cloud</b> email and password.</p>} onDone={(e) => { setNote(''); setWho(e); }} />
+        <CloudSignIn intro={note ? <p className="small" style={{ marginTop: 0 }}>{note}</p> : invite ? <p className="small" style={{ marginTop: 0 }}>{invite.reset ? <>The owner sent you a link to set a <b>new password</b>.</> : <>You were invited to <b>FinPlan</b>. Choose a password to create your account.</>}</p> : <p className="small" style={{ marginTop: 0 }}>Sign in with your <b>FinPlan Cloud</b> email and password.</p>} invite={invite} onDone={(e) => { if (invite) { stripInvite(); setInvite(null); } setNote(''); setWho(e); }} />
       )}
     </Frame>
   );

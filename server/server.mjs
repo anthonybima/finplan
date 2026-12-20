@@ -21,8 +21,12 @@
  *   GET  /api/health
  *   /mcp + /oauth/* + /.well-known/*          Claude connector (OAuth 2.1 + MCP)
  *
+ *   GET  /api/invite/:code                   is an invite / reset link still usable → {valid, email?, reset?}
+ *   GET|POST /api/admin/users|invites, DELETE /api/admin/invites/:id, DELETE /api/admin/users/:id {confirm: email},
+ *   POST /api/admin/users/:id/reset            owner only: list users · invite someone (single-use link) · revoke · remove a member · password-reset link
+ *
  * Sign-up policy (env): ALLOWED_EMAILS="a@x.com,b@y.com" → only those; otherwise SIGNUP=first (default: only the
- * first account, then closed) | open | closed.
+ * first account, then closed) | open | closed. The owner (first account) can always invite people with a single-use link.
  */
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -89,6 +93,9 @@ const one = (sql, ...a) => st(sql).get(...a);
 const all = (sql, ...a) => st(sql).all(...a);
 const run = (sql, ...a) => st(sql).run(...a);
 if (!all('PRAGMA table_info(sessions)').some((c) => c.name === 'last_used')) db.exec(`ALTER TABLE sessions ADD COLUMN last_used INTEGER; UPDATE sessions SET last_used=${Date.now()}`); // older database
+if (!all('PRAGMA table_info(users)').some((c) => c.name === 'role')) db.exec(`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'`); // older database
+if (!one("SELECT 1 FROM users WHERE role='owner'")) run("UPDATE users SET role='owner' WHERE rowid=(SELECT MIN(rowid) FROM users)"); // the earliest account owns the server
+db.exec(`CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL DEFAULT 'invite', uid TEXT REFERENCES users(id) ON DELETE CASCADE, email TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, used_by TEXT)`); // kind: invite = new account · reset = new password for uid
 const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 for (const [name, c] of Object.entries(COLLECTIONS)) {
   const cols = [...Object.keys(c.cols), 'rev', 'data'];
@@ -245,12 +252,12 @@ const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket.remote
 function auth(req, activity = true) { // activity=false: background polling must not keep the session alive
   const m = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(req.headers.authorization || '');
   const sid = m && sha(m[1]);
-  const s = sid && one('SELECT s.uid, s.exp, s.last_used, u.email FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
+  const s = sid && one('SELECT s.uid, s.exp, s.last_used, u.email, u.role FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token_hash=?', sid);
   if (!s || s.exp < Date.now()) throw new HttpError(401, 'Signed out. Sign in again.');
   if (Date.now() - s.last_used > IDLE_MIN * 60e3) { run('DELETE FROM sessions WHERE token_hash=?', sid); throw new HttpError(401, 'Signed out after 1 hour without activity. Sign in again.'); }
   if (activity && Date.now() - s.last_used > IDLE_MIN * 1e3) run('UPDATE sessions SET last_used=? WHERE token_hash=?', Date.now(), sid);
   if (s.exp - Date.now() < (SESSION_DAYS / 2) * 864e5) run('UPDATE sessions SET exp=? WHERE token_hash=?', Date.now() + SESSION_DAYS * 864e5, sid); // sliding
-  return { uid: s.uid, email: s.email, sid };
+  return { uid: s.uid, email: s.email, role: s.role, sid };
 }
 function cleanMeta(b) {
   const props = {};
@@ -263,6 +270,68 @@ function signupAllowed(email) {
   if (SIGNUP === 'open') return true;
   if (SIGNUP === 'first') return userCount() === 0;
   return false;
+}
+
+/* ------------------------------------------------------------------ invites + owner administration */
+const INVITE_MSG = 'This invite link is invalid, expired or already used.';
+const SIGNUP_CLOSED = 'New accounts need an invite link from the owner.';
+const mintInvite = (me, { kind = 'invite', uid = null, email = null, days = 7 }) => {
+  const code = crypto.randomBytes(32).toString('base64url'), now = Date.now(), id = crypto.randomBytes(8).toString('hex');
+  const d = Math.min(30, Math.max(1, Math.floor(Number(days)) || 7)), expiresAt = now + d * 864e5;
+  run('INSERT INTO invites (code_hash, id, kind, uid, email, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)', sha(code), id, kind, uid, email, me.uid, now, expiresAt);
+  audit(me.uid, kind === 'reset' ? 'user.reset.create' : 'invite.create', { id, email, kind, uid, expiresAt });
+  return { id, code, expiresAt };
+};
+/** The unused, unexpired invite for this code (and, when it is bound to an email, that email), else null. */
+const findInvite = (code, email) => {
+  const r = /^[A-Za-z0-9_-]{20,100}$/.test(String(code || '')) ? one('SELECT * FROM invites WHERE code_hash=? AND used_at IS NULL AND expires_at>?', sha(code), Date.now()) : null;
+  return r && (!r.email || !email || r.email === email) ? r : null;
+};
+const inviteLink = (req, code) => `${originOf(req)}/?invite=${code}`;
+const inviteStatus = (r) => (r.used_at ? 'used' : r.expires_at < Date.now() ? 'expired' : 'pending');
+const dataStats = (uid) => {
+  let rows = 0, bytes = one('SELECT COALESCE(SUM(size), 0) AS n FROM sync_files WHERE uid=?', uid).n;
+  for (const name of Object.keys(COLLECTIONS)) { const r = one(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(data)), 0) AS b FROM ${name} WHERE uid=?`, uid); rows += r.n; bytes += r.b; }
+  return { rows, bytes };
+};
+function deleteUser(uid) {
+  tx(() => { for (const c of Object.values(COLLECTIONS)) c.clear.run(uid); run('DELETE FROM users WHERE id=?', uid); }); // sessions, tokens, copies, Pluang, reset links follow by ON DELETE CASCADE
+  for (const [k, c] of codes) if (c.uid === uid) codes.delete(k);
+  for (const m of [snaps, plSess, plChat]) m.delete(uid);
+}
+/** Owner-only: users, invites, reset links. */
+async function handleAdmin(req, res, p, m, me) {
+  if (me.role !== 'owner') throw new HttpError(403, 'Only the owner can do this');
+  if (limited(`adm:${me.uid}`, 120, 60e3)) throw new HttpError(429, 'Too many requests. Wait a minute.');
+  const linkOut = (i) => ({ id: i.id, url: inviteLink(req, i.code), expiresAt: i.expiresAt });
+  if (m === 'GET' && p === '/api/admin/users')
+    return send(res, 200, all('SELECT id, email, role, created FROM users ORDER BY rowid').map((u) => ({ id: u.id, email: u.email, role: u.role, created_at: u.created, last_seen: one('SELECT MAX(last_used) AS t FROM sessions WHERE uid=?', u.id).t || null, ...dataStats(u.id) })));
+  if (m === 'GET' && p === '/api/admin/invites')
+    return send(res, 200, all(`SELECT i.id, i.kind, i.email, i.created_at, i.expires_at, i.used_at, i.uid, t.email AS user_email, b.email AS used_by_email FROM invites i LEFT JOIN users t ON t.id=i.uid LEFT JOIN users b ON b.id=i.used_by ORDER BY i.created_at DESC LIMIT 200`)
+      .map((r) => ({ id: r.id, kind: r.kind, email: r.email || r.user_email || null, created_at: r.created_at, expires_at: r.expires_at, used_at: r.used_at, used_by: r.used_by_email || null, status: inviteStatus(r) })));
+  if (m === 'POST' && p === '/api/admin/invites') {
+    const b = await json(req); const email = b.email ? String(b.email).trim().toLowerCase() : null;
+    if (email && !EMAIL.test(email)) throw new HttpError(400, 'Enter a valid email or leave it empty');
+    if (email && one('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'This email already has an account');
+    return send(res, 200, linkOut(mintInvite(me, { email, days: b.days })));
+  }
+  let mm;
+  if (m === 'DELETE' && (mm = /^\/api\/admin\/invites\/([a-f0-9]{16})$/.exec(p))) {
+    const r = one('SELECT id, used_at FROM invites WHERE id=?', mm[1]); if (!r) throw new HttpError(404, 'Not found');
+    run('DELETE FROM invites WHERE id=?', r.id); if (!r.used_at) audit(me.uid, 'invite.revoke', { id: r.id });
+    return send(res, 200, { ok: true });
+  }
+  if ((mm = /^\/api\/admin\/users\/([a-f0-9]{24})(\/reset)?$/.exec(p))) {
+    const u = one('SELECT id, email, role FROM users WHERE id=?', mm[1]); if (!u) throw new HttpError(404, 'Not found');
+    if (u.role === 'owner' || u.id === me.uid) throw new HttpError(403, 'The owner account cannot be changed here');
+    if (m === 'POST' && mm[2]) { const b = await json(req); return send(res, 200, linkOut(mintInvite(me, { kind: 'reset', uid: u.id, email: u.email, days: b.days ?? 2 }))); }
+    if (m === 'DELETE' && !mm[2]) {
+      const b = await json(req); if (String(b.confirm || '').trim().toLowerCase() !== u.email) throw new HttpError(400, 'Type the user’s email to confirm');
+      deleteUser(u.id); audit(me.uid, 'user.delete', { id: u.id, email: u.email });
+      return send(res, 200, { ok: true });
+    }
+  }
+  throw new HttpError(404, 'Not found');
 }
 
 /* ------------------------------------------------------------------ market data (Yahoo Finance chart API, server-side: no CORS, cached) */
@@ -758,7 +827,13 @@ async function handle(req, res) {
   if (p.startsWith('/oauth/') || p.startsWith('/.well-known/')) { const r = await handleOAuth(req, res, p, m, ip); if (r !== null) return r; throw new HttpError(404, 'Not found'); }
   const mk = /^\/api\/market\/chart\/([^/]+)$/.exec(p);
   if (mk && m === 'GET') return marketChart(res, decodeURIComponent(mk[1]), url.searchParams, ip);
-  if (p === '/api/health') return send(res, 200, { ok: true, signup: userCount() === 0 || SIGNUP === 'open' || ALLOWED.length > 0 });
+  if (p === '/api/health') return send(res, 200, { ok: true, signup: userCount() === 0 || SIGNUP === 'open' || ALLOWED.length > 0, invite: true });
+  const iv = m === 'GET' && /^\/api\/invite\/([^/]+)$/.exec(p);
+  if (iv) { // the sign-up screen asks whether a link is usable: nothing but valid/email leaves
+    if (limited(`inv:${ip}`, 30)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
+    const r = findInvite(iv[1]);
+    return send(res, 200, r ? { valid: true, ...(r.email ? { email: r.email } : {}), ...(r.kind === 'reset' ? { reset: true } : {}) } : { valid: false });
+  }
 
   if (m === 'POST' && (p === '/api/signup' || p === '/api/login')) {
     if (p === '/api/signup' && limited(`auth:${ip}`)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
@@ -766,12 +841,24 @@ async function handle(req, res) {
     const email = String(b.email || '').trim().toLowerCase();
     if (!EMAIL.test(email) || !KEY.test(String(b.key || ''))) throw new HttpError(400, 'Enter a valid email and password');
     if (p === '/api/signup') {
-      if (one('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'This email already has an account. Sign in instead.');
-      if (!signupAllowed(email)) throw new HttpError(403, 'New accounts are closed on this server.');
+      const inv = b.invite ? findInvite(b.invite, email) : null, reset = inv?.kind === 'reset';
+      if (!reset && !(b.invite && !inv) && one('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'This email already has an account. Sign in instead.'); // (a dead link is reported as such, below)
+      if (!inv && !signupAllowed(email)) throw new HttpError(403, b.invite ? INVITE_MSG : SIGNUP_CLOSED);
       const salt = crypto.randomBytes(16).toString('hex'), id = crypto.randomBytes(12).toString('hex'), hash = await scrypt(b.key, salt);
-      if (!signupAllowed(email)) throw new HttpError(403, 'New accounts are closed on this server.'); // re-check after the slow hash
-      try { run('INSERT INTO users (id, email, salt, hash, created) VALUES (?,?,?,?,?)', id, email, salt, hash, new Date().toISOString()); }
-      catch { throw new HttpError(409, 'This email already has an account. Sign in instead.'); }
+      const claim = () => { if (inv && run('UPDATE invites SET used_at=?, used_by=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?', Date.now(), reset ? inv.uid : id, inv.code_hash, Date.now()).changes !== 1) throw new HttpError(403, INVITE_MSG); }; // single use, even when two requests race
+      if (reset) { // a link from the owner sets a new password; every old session and connector token ends
+        tx(() => { claim(); run('UPDATE users SET salt=?, hash=?, fails=0, lock_until=0 WHERE id=?', salt, hash, inv.uid); run('DELETE FROM sessions WHERE uid=?', inv.uid); run('DELETE FROM oauth_tokens WHERE uid=?', inv.uid); });
+        audit(inv.uid, 'user.reset.use', { id: inv.id });
+        return send(res, 200, { token: newSession(inv.uid), email });
+      }
+      try {
+        tx(() => {
+          if (!inv && !signupAllowed(email)) throw new HttpError(403, SIGNUP_CLOSED); // re-check after the slow hash
+          claim();
+          run('INSERT INTO users (id, email, salt, hash, created, role) VALUES (?,?,?,?,?,?)', id, email, salt, hash, new Date().toISOString(), userCount() === 0 ? 'owner' : 'member');
+        });
+      } catch (e) { throw e instanceof HttpError ? e : new HttpError(409, 'This email already has an account. Sign in instead.'); }
+      if (inv) audit(id, 'invite.use', { id: inv.id, email });
       console.log(`signup ${id}`);
       return send(res, 200, { token: newSession(id), email });
     }
@@ -783,8 +870,9 @@ async function handle(req, res) {
 
   const me = auth(req, !(m === 'GET' && p === '/api/data/rev'));
   if (p.startsWith('/api/pluang/')) return handlePluang(req, res, p, m, me);
+  if (p.startsWith('/api/admin/')) return handleAdmin(req, res, p, m, me);
   if (m === 'POST' && p === '/api/logout') { run('DELETE FROM sessions WHERE token_hash=?', me.sid); return send(res, 200, { ok: true }); }
-  if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, ...usage(me.uid) });
+  if (m === 'GET' && p === '/api/me') return send(res, 200, { email: me.email, role: me.role, ...usage(me.uid) });
   if (m === 'POST' && p === '/api/password') {
     if (limited(`auth:${ip}`)) throw new HttpError(429, 'Too many attempts. Wait 15 minutes.');
     const b = await json(req); const u = one('SELECT salt, hash FROM users WHERE id=?', me.uid);

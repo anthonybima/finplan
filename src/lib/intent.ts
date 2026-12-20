@@ -15,7 +15,8 @@ export type Intent =
   | { t: 'wealthDo'; what: 'estatement' | 'newPortfolio' }                    // Portfolio: open the e-statement import / the new-portfolio form
   | { t: 'txnScan' }                                                          // Transactions: open Scan receipt
   | { t: 'txnSearch'; q: string }                                             // Transactions: prefill the search box
-  | { t: 'market'; symbol: string };                                          // Markets: open this symbol
+  | { t: 'market'; symbol: string }                                           // Markets: open this symbol
+  | { t: 'inviteUser' };                                                      // Settings: open the owner's invite form
 
 export type IntentKind = Intent['t'];
 const TTL = 5000;

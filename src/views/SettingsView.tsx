@@ -8,6 +8,7 @@ import type { ViewProps } from '../App';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../lib/types';
 import { ExportBackupModal, RestoreBackupButton } from '../components/Backup';
 import { YourDataCard } from '../components/YourData';
+import { UsersCard } from '../components/UsersCard';
 import { serverMode } from '../lib/serverCloud';
 import { DevicesCard } from '../components/Devices';
 import type { ThisDevice } from '../lib/devices';
@@ -44,6 +45,7 @@ export default function SettingsView({ data, update, onReset, session, onSignOut
         </Card>
         <ReminderCard data={data} update={update} />
         <YourDataCard onDelete={onReset} />
+        <UsersCard />
         <DevicesCard data={data} update={update} me={thisDevice} />
         <DemoBanner data={data} update={update} force />
         <Card title="Backup">

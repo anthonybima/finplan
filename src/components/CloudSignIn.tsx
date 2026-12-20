@@ -3,14 +3,19 @@ import { LogIn, UserPlus } from 'lucide-react';
 import * as Srv from '../lib/serverCloud';
 import { toast } from './ui';
 
-/** Email + password sign-in to FinPlan Cloud (the website's sync server). */
-export function CloudSignIn({ onDone, intro }: { onDone: (email: string) => void; intro?: React.ReactNode }) {
-  const [mode, setMode] = useState<'in' | 'up'>('in');
-  const [email, setEmail] = useState(Srv.session()?.email || Srv.lastEmail());
+/** An invite / reset link opened on this page: the sign-up form opens for it (email locked when the link names one). */
+export interface InviteLink { code: string; email?: string; reset?: boolean }
+
+/** Email + password sign-in to FinPlan Cloud (the website's sync server). With `invite`: create the account (or set a new password) with that link. */
+export function CloudSignIn({ onDone, intro, invite }: { onDone: (email: string) => void; intro?: React.ReactNode; invite?: InviteLink | null }) {
+  const [mode, setMode] = useState<'in' | 'up'>(invite ? 'up' : 'in');
+  const [email, setEmail] = useState(invite?.email || Srv.session()?.email || Srv.lastEmail());
   const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const [canSignUp, setCanSignUp] = useState<boolean | null>(null);
   useEffect(() => { Srv.health().then((h) => setCanSignUp(h ? !!h.signup : null)); }, []);
+  useEffect(() => { if (invite) { setMode('up'); if (invite.email) setEmail(invite.email); } }, [invite?.code]);
+  const locked = !!invite?.email, reset = !!invite?.reset;
 
   const go = async () => {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Enter your email address'); return; }
@@ -19,7 +24,7 @@ export function CloudSignIn({ onDone, intro }: { onDone: (email: string) => void
       if (pw !== pw2) { toast('The two passwords are different'); return; }
     } else if (!pw) return;
     setBusy(true);
-    try { const e = await Srv.signIn(email, pw, mode === 'up'); toast(mode === 'up' ? 'FinPlan Cloud account created' : 'Signed in'); onDone(e); }
+    try { const e = await Srv.signIn(email, pw, mode === 'up', mode === 'up' ? invite?.code : undefined); toast(reset && mode === 'up' ? 'New password set' : mode === 'up' ? 'FinPlan Cloud account created' : 'Signed in'); onDone(e); }
     catch (e: any) { toast(e?.message || 'Sign-in failed'); }
     setBusy(false);
   };
@@ -29,16 +34,16 @@ export function CloudSignIn({ onDone, intro }: { onDone: (email: string) => void
       {intro}
       <div className="seg" style={{ marginBottom: 10 }}>
         <button className={mode === 'in' ? 'on' : ''} onClick={() => setMode('in')}>Sign in</button>
-        <button className={mode === 'up' ? 'on' : ''} onClick={() => setMode('up')}>Create account</button>
+        <button className={mode === 'up' ? 'on' : ''} onClick={() => setMode('up')}>{reset ? 'New password' : 'Create account'}</button>
       </div>
-      <label className="field">Email<input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
+      <label className="field">Email<input className="input" type="email" autoComplete="username" readOnly={locked && mode === 'up'} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
       <label className="field">Password<input className="input" type="password" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && mode === 'in' && go()} /></label>
       {mode === 'up' && <label className="field">Repeat password<input className="input" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} /></label>}
-      {mode === 'up' && canSignUp === false && <p className="small" style={{ color: 'var(--warn, #b45309)' }}>New accounts are closed on this server (the owner already signed up). Sign in instead.</p>}
+      {mode === 'up' && canSignUp === false && !invite && <p className="small" style={{ color: 'var(--warn, #b45309)' }}>New accounts need an invite link from the owner.</p>}
       <button className="btn primary mt-s" style={{ width: '100%' }} disabled={busy || !email || !pw} onClick={go}>
-        {mode === 'up' ? <UserPlus size={16} /> : <LogIn size={16} />} {busy ? 'Please wait…' : mode === 'up' ? 'Create account' : 'Sign in'}
+        {mode === 'up' ? <UserPlus size={16} /> : <LogIn size={16} />} {busy ? 'Please wait…' : mode === 'up' ? (reset ? 'Set new password' : 'Create account') : 'Sign in'}
       </button>
-      <p className="small muted" style={{ marginBottom: 0 }}>Your password never leaves this device in readable form, and your FinPlan data is encrypted on this device before upload: FinPlan Cloud only stores ciphertext.</p>
+      <p className="small muted" style={{ marginBottom: 0 }}>Your password never leaves this device in readable form (only a derived key is sent). Your data is stored on your FinPlan server, which can read it, so keep that server and its backups private.</p>
     </div>
   );
 }
