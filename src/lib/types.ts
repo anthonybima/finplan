@@ -26,6 +26,10 @@ export interface LoanInfo {
   payments?: LoanPayment[]; // repayments recorded so far (each one also reduced `balance`)
 }
 
+/** One balance reading of an account (lib/growth.ts records them in the data update, one per day at most). `v` = rupiah balance (debt: positive), `fx` = balance in the account currency. */
+export type HistorySrc = 'manual' | 'import' | 'statement' | 'sync' | 'update';
+export interface BalancePoint { d: string; v: number; fx?: number; src?: HistorySrc }
+
 export interface Account {
   id: string;
   name: string;
@@ -48,6 +52,7 @@ export interface Account {
   portfolio?: string; // portfolio id (Settings.portfolios); missing = 'main' (lib/portfolios.ts)
   owner?: string;   // account holder, e.g. "Anthony", "Spouse"; missing = the main taxpayer (lib/portfolios.ts ownerOf). Never sent to Claude.
   loan?: LoanInfo; // kind 'debt' / 'receivable' only: who, how much, when, repayments (lib/loans.ts)
+  history?: BalancePoint[]; // balance readings over time (≤60, older ones thinned to month-end); never copied by Duplicate, never sent to Claude
   sptCode?: string; // SPT Tahunan asset / debt code override (lib/sptCodes.ts); missing = guessed from kind / class / name
 }
 
@@ -112,6 +117,7 @@ export interface Snapshot {
   weekIncome: number;
   weekExpense: number;
   note: string;
+  byPortfolio?: Record<string, { assets: number; debt: number; net: number }>;
 }
 
 export interface CategoryRule { keyword: string; category: string }

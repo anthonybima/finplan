@@ -1,0 +1,65 @@
+/**
+ * Balance history per account. ONE choke point: store.ts runs `withBalanceHistory(prev, next)` on every data update (edit modal, monthly update,
+ * bulk edit, imports, e-statements, connector sync, FX revaluation…), so no caller has to remember to record anything.
+ * Pure, depends only on format.ts, so it is unit tested without the UI.
+ */
+import type { Account, AppData, BalancePoint, HistorySrc } from './types';
+import { today } from './format';
+
+export const MAX_POINTS = 60;
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+const dayOf = (s?: string) => (s && DAY.test(s) ? s.slice(0, 10) : undefined);
+
+/** At most `max` points: the newest half stay as they are, older ones are thinned to one per month (the month-end reading). */
+export function capHistory(h: BalancePoint[], max = MAX_POINTS): BalancePoint[] {
+  if (h.length <= max) return h;
+  const keep = Math.floor(max / 2), recent = h.slice(-keep), months = new Map<string, BalancePoint>();
+  for (const p of h.slice(0, -keep)) months.set(p.d.slice(0, 7), p); // later points of a month replace earlier ones
+  return [...months.values(), ...recent].slice(-max);
+}
+
+/** The reading of an account today (the original-currency amount only for foreign-currency accounts). */
+export const pointOf = (a: Account, d: string, src?: HistorySrc): BalancePoint => ({ d, v: a.balance, ...(a.currency && a.currency !== 'IDR' && a.fxBalance != null ? { fx: a.fxBalance } : {}), ...(src ? { src } : {}) });
+
+/** Add a reading; a second reading on the same day replaces the first (so frequent price refreshes keep one point per day). */
+export const addPoint = (h: BalancePoint[], p: BalancePoint): BalancePoint[] => capHistory([...h.filter((x) => x.d !== p.d), p].sort((a, z) => (a.d < z.d ? -1 : a.d > z.d ? 1 : 0)));
+
+const sameReading = (p: BalancePoint, q: BalancePoint) => p.v === q.v && (p.fx ?? null) === (q.fx ?? null);
+
+/**
+ * `next` with every changed account balance recorded in its history (compared with its last point, whatever path changed it).
+ * Accounts without history are seeded from their current balance (dated by `updatedAt`): nothing older is invented.
+ * Accounts that lost their history in a rebuild (re-sync) get it back from `prev`. Deleted accounts take their history with them.
+ * Returns `next` itself when nothing changed, so React state stays stable.
+ */
+export function withBalanceHistory(prev: AppData | null | undefined, next: AppData, day = today(), src?: HistorySrc): AppData {
+  if (prev && prev.accounts === next.accounts) return next;
+  const old = new Map((prev?.accounts || []).map((a) => [a.id, a]));
+  let changed = false;
+  const accounts = next.accounts.map((a) => {
+    const o = old.get(a.id);
+    let h = a.history?.length ? a.history : o?.history?.length ? o.history : undefined;
+    let out = h;
+    if (!a.needsBalance && Number.isFinite(a.balance)) {
+      const cur = pointOf(a, day, src ?? (a.synced ? 'sync' : 'manual'));
+      if (!h) {
+        // first time we see this account's balance: a changed existing account first keeps its previous reading
+        const was = o && !o.needsBalance && Number.isFinite(o.balance) && !sameReading(pointOf(o, ''), pointOf(a, '')) ? pointOf(o, dayOf(o.updatedAt) || day, o.synced ? 'sync' : 'manual') : null;
+        out = was ? addPoint([was], cur) : [{ ...cur, d: dayOf(a.updatedAt) || day }];
+      } else if (!sameReading(h[h.length - 1], cur)) out = addPoint(h, cur);
+    }
+    if (out === a.history) return a;
+    changed = true;
+    return out ? { ...a, history: out } : a;
+  });
+  return changed ? { ...next, accounts } : next;
+}
+
+/** First load: give every account without history its first reading. */
+export const seedHistory = (d: AppData): AppData => withBalanceHistory(null, d);
+
+/** A copy of an account to save as a new one: new id, " (copy)" name; account number, sync link and balance history are not copied (the copy starts its own). */
+export function duplicateOf(x: Account, id: string, day = today()): Account {
+  const { accountNo, ref, synced, needsBalance, history, ...rest } = x; void accountNo; void ref; void synced; void needsBalance; void history;
+  return { ...rest, id, name: `${x.name} (copy)`, updatedAt: day };
+}

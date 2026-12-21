@@ -5,7 +5,7 @@ import { clearVault, cloudSession, removeLocalUser, type Session } from '../lib/
 import { copySecrets, setSecretNamespace } from '../lib/secure';
 import * as Srv from '../lib/serverCloud';
 import { identify, loadServerData, saveServerData, ServerSync, type ServerData } from '../lib/serverData';
-import { useAutoLock } from '../lib/useAutoLock';
+import { ACTIVITY_EVENTS, useAutoLock } from '../lib/useAutoLock';
 import { idleMin, idleMsg, useIdleMin } from '../lib/security';
 import { SessionExtras } from '../components/PasskeyUi';
 import { CloudSignIn, type InviteLink } from '../components/CloudSignIn';
@@ -16,6 +16,15 @@ import type { AppData } from '../lib/types';
 const K_ACTIVE = 'finplan.lastActive';
 const lastActive = () => Number(localStorage.getItem(K_ACTIVE)) || Date.now();
 const touch = () => { try { localStorage.setItem(K_ACTIVE, String(Date.now())); } catch { /* */ } };
+const ping = () => { Srv.call('/me').catch(() => {}); }; // a real (non-polling) request: the server's last_used moves forward
+const WARN_SEC = 60;
+
+/** One minute before the idle sign-out: tap anywhere on it (or use the app) to stay signed in. */
+function IdleWarning({ since, onStay }: { since: number; onStay: () => void }) {
+  const [left, setLeft] = useState(WARN_SEC);
+  useEffect(() => { const f = () => setLeft(Math.max(0, WARN_SEC - Math.floor((Date.now() - since) / 1000))); f(); const i = window.setInterval(f, 1000); return () => clearInterval(i); }, [since]);
+  return <button className="idle-warn" role="alert" onClick={onStay}>Signing out in {left} s — tap to stay</button>;
+}
 
 /** ?invite=… in the address: the code, then (once looked up) what it is good for. The code is removed from the address as soon as it has been used or found useless. */
 const inviteCode = () => new URLSearchParams(location.search).get('invite');
@@ -94,19 +103,21 @@ export default function ServerGate() {
   const lock = useCallback(() => leave('FinPlan is locked. Sign in to continue.'), [leave]);
   const idle = useIdleMin(); // this account's idle sign-out time (Settings → Security; the server enforces it)
   const idleOut = useCallback(() => leave(idleMsg(idle)), [leave, idle]); // leave() flushes the pending save first
-  useAutoLock(!!live && !claude, idleOut, idle);
-  useEffect(() => { // remember the last input (about every 30 s) so a reopened tab can tell it sat idle
+  const [warnAt, setWarnAt] = useState(0); // set while the "signing out in 60 s" notice shows
+  const onWarn = useCallback(() => setWarnAt(Date.now()), []);
+  const stay = useCallback(() => { setWarnAt(0); touch(); ping(); }, []);
+  useAutoLock(!!live && !claude, idleOut, idle, { warnSec: WARN_SEC, onWarn, onActive: stay });
+  useEffect(() => { // remember the last input (about every 15 s) so a reopened tab can tell it sat idle, and tell the server (its own idle clock ignores background polling)
     if (!live || claude) return;
     touch(); let at = Date.now();
-    const h = () => { if (Date.now() - at > 30_000) { at = Date.now(); touch(); } };
-    const ev = ['mousemove', 'keydown', 'touchstart', 'scroll', 'click'];
-    ev.forEach((e) => window.addEventListener(e, h, { passive: true }));
-    return () => ev.forEach((e) => window.removeEventListener(e, h));
+    const h = () => { if (Date.now() - at > 15_000) { at = Date.now(); touch(); ping(); } };
+    ACTIVITY_EVENTS.forEach((e) => window.addEventListener(e, h, { passive: true }));
+    return () => ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, h));
   }, [!!live, claude]);
   useEffect(() => { const h = () => { liveRef.current?.sync.flush(); }; window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h); }, []);
   useEffect(() => () => liveRef.current?.sync.stop(), []);
 
-  if (live) return <><App key={live.session.user.id} session={live.session} initial={live.initial} persist={live.sync.persist} onLock={lock} onSignOut={() => leave()} />{!claude && <SessionExtras />}</>;
+  if (live) return <><App key={live.session.user.id} session={live.session} initial={live.initial} persist={live.sync.persist} onLock={lock} onSignOut={() => leave()} />{!claude && <SessionExtras />}{warnAt > 0 && <IdleWarning since={warnAt} onStay={stay} />}</>;
   if (uploaded) return (
     <Frame>
       <h2 style={{ marginTop: 0 }}>Your data is on the server</h2>

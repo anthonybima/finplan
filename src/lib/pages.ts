@@ -22,6 +22,7 @@ export const PAGES: { id: Page; label: string; short?: string; words?: string }[
 export const WEALTH_TABS: Record<string, { label: string; words?: string }> = {
   alloc: { label: 'Allocation', words: 'alokasi asset class' },
   split: { label: 'Income split', words: 'bagi penghasilan' },
+  growth: { label: 'Growth', words: 'pertumbuhan naik turun persen bulan upload change growth mom perubahan' },
   currency: { label: 'By currency', words: 'mata uang usd' },
   rates: { label: 'Rates', words: 'kurs exchange rate' },
   year: { label: 'By year', words: 'tahun' },

@@ -4,7 +4,7 @@ import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
   Activity, Search, Camera,
 } from 'lucide-react';
-import { useAppData } from './lib/store';
+import { useAppData, type Update } from './lib/store';
 import type { Session } from './lib/auth';
 import { Avatar } from './views/Login';
 import { setLocale } from './lib/format';
@@ -25,6 +25,7 @@ import { myDevice, registerDevice, type ThisDevice } from './lib/devices';
 import { getDevice, removeLocalUser } from './lib/auth';
 import { revalueFx } from './lib/fx';
 import { syncDrafts } from './lib/incomeSplit';
+import { autoMonthSnapshot } from './lib/growth';
 import { liveStale, liveSummary, refreshLive } from './lib/live';
 import Spotlight, { SHORTCUT } from './components/Spotlight';
 import { sendIntent } from './lib/intent';
@@ -48,7 +49,7 @@ import { useViewMode } from './lib/viewMode';
 import { PAGES, type Page } from './lib/pages';
 
 export type { Page };
-export interface ViewProps { data: AppData; update: (fn: (d: AppData) => AppData) => void; go: (p: Page) => void; openImport?: (what?: 'auto' | 'accounts' | 'portfolio') => void; askClaude?: (question: string) => void; enterBalances?: (ids: string[]) => void }
+export interface ViewProps { data: AppData; update: Update; go: (p: Page) => void; openImport?: (what?: 'auto' | 'accounts' | 'portfolio') => void; askClaude?: (question: string) => void; enterBalances?: (ids: string[]) => void }
 
 const ICON: Record<Page, typeof LayoutDashboard> = { home: LayoutDashboard, markets: CandlestickChart, recap: Activity, txns: ArrowLeftRight, plan: Target, wealth: Wallet, connections: Plug, analyst: LineChart, risk: ShieldAlert, advice: Sparkles, ask: Bot, news: Newspaper, weekly: CalendarCheck, settings: Cog };
 const NAV = PAGES.map((p) => ({ ...p, icon: ICON[p.id] }));
@@ -72,6 +73,8 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   useEffect(() => { if (data && thisDev && registerDevice(data, thisDev)) update((d) => registerDevice(d, thisDev) ?? d); }, [!!data, thisDev, data?.devices]);
   // foreign-currency accounts: keep their rupiah value in step with the rates (USD/IDR, SGD/IDR…)
   useEffect(() => { if (data && revalueFx(data) !== data) update((d) => revalueFx(d)); }, [data?.settings.usdIdr, data?.settings.fxRates, data?.accounts]);
+  // first load of a new month: a month-end snapshot of the last one, rebuilt from the balance histories
+  useEffect(() => { if (data && autoMonthSnapshot(data) !== data) update(autoMonthSnapshot); }, [!!data]);
   // income split: every new income transaction gets a draft (and a deleted one loses it)
   useEffect(() => { if (data && syncDrafts(data) !== data) update(syncDrafts); }, [data?.txns, data?.settings.incomeSplit, data?.settings.incomeSplitSince]);
   // live prices + exchange rates: on open, every 15 min while visible, and when coming back to the app

@@ -9,6 +9,7 @@ import { fmtDate, money, pct, today } from '../lib/format';
 import { AdviceList, Card, MoneyInput, Progress, toast } from '../components/ui';
 import { ImportModal, TxnModal } from './Transactions';
 import SmartScan from '../components/SmartScan';
+import { portfolioBreakdown } from '../lib/growth';
 import { KIND_LABEL } from './Wealth';
 
 const STEPS = ['Update balances', 'Add transactions', 'Review budgets', 'Summary'];
@@ -24,14 +25,14 @@ export default function Weekly({ data, update, go, openImport }: ViewProps) {
   const weekTxns = data.txns.filter((t) => t.date >= week.from).sort((a, b) => b.date.localeCompare(a.date));
 
   const saveBalances = () => {
-    update((d) => ({ ...d, accounts: d.accounts.map((a) => (bal[a.id] !== undefined && bal[a.id] !== a.balance ? { ...a, balance: bal[a.id], updatedAt: today() } : a)) }));
+    update((d) => ({ ...d, accounts: d.accounts.map((a) => (bal[a.id] !== undefined && bal[a.id] !== a.balance ? { ...a, balance: bal[a.id], updatedAt: today() } : a)) }), 'update');
     setStep(1);
   };
   const finish = () => {
     update((d) => {
       const b = balances(d.accounts);
       const w = lastNDays(d.txns, 7);
-      const snap = { date: today(), netWorth: b.netWorth, assets: b.assets, liabilities: b.liabilities, liquid: b.liquid, weekIncome: w.income, weekExpense: w.expense, note };
+      const snap = { date: today(), netWorth: b.netWorth, assets: b.assets, liabilities: b.liabilities, liquid: b.liquid, weekIncome: w.income, weekExpense: w.expense, note, byPortfolio: portfolioBreakdown(d) };
       return { ...d, snapshots: [...d.snapshots.filter((s) => s.date !== snap.date), snap], settings: { ...d.settings, lastWeeklyReview: new Date().toISOString() } };
     });
     toast('Weekly review saved ✓'); go('home');

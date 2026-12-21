@@ -13,7 +13,7 @@ import { refOf } from '../lib/accountNo';
 import { cleanAccountName } from '../lib/dataImport';
 import { fmtFx, toIdr } from '../lib/fx';
 import { money, today } from '../lib/format';
-import { uid } from '../lib/store';
+import { uid, type Update } from '../lib/store';
 import { syncAccounts } from '../lib/holdings';
 import { MAIN } from '../lib/portfolios';
 import { fmtTenor } from '../lib/tenor';
@@ -51,7 +51,7 @@ const mkRows = (rows: StRow[], account: string, data: AppData): R[] => rows.map(
   return { r, inc: !dup, dup, cat: autoCategory(r.description, r.direction === 'in' ? 'income' : 'expense', data.settings.rules) };
 });
 
-export default function StatementImport({ data, update, onClose, portfolio = 'all' }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; portfolio?: string }) {
+export default function StatementImport({ data, update, onClose, portfolio = 'all' }: { data: AppData; update: Update; onClose: () => void; portfolio?: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const [eng, setEng] = useState<Engines | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
@@ -122,7 +122,7 @@ export default function StatementImport({ data, update, onClose, portfolio = 'al
         d = syncAccounts(d);
       }
       return d;
-    });
+    }, 'statement');
     const acc = created + updated ? `${created ? `${created} account${created > 1 ? 's' : ''} created` : ''}${created && updated ? ', ' : ''}${updated ? `${updated} updated` : ''}` : '';
     toast([n ? `Imported ${n} transactions from ${names.length === 1 ? names[0] : `${names.length} statements`}` : '', acc, !n && !acc ? `Updated ${names.join(', ')}` : ''].filter(Boolean).join(' · '));
     onClose();

@@ -1,3 +1,4 @@
+import type { Update } from '../lib/store';
 import { isFx, parseFxAmount, toIdr } from '../lib/fx';
 import { fmtNo } from '../lib/accountNo';
 import { useMemo, useState } from 'react';
@@ -12,7 +13,7 @@ import type { Page } from '../App';
 const KIND_ORDER: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'receivable', 'debt'];
 const KIND_TITLE: Record<AccountKind, string> = { bank: 'Bank accounts', ewallet: 'E-wallets', cash: 'Cash', investment: 'Investments (manual)', asset: 'Other assets', receivable: 'Loans given (piutang)', debt: 'Debts & loans' };
 
-type Upd = (fn: (d: AppData) => AppData) => void;
+type Upd = Update;
 const setReminder = (update: Upd, patch: Partial<NonNullable<AppData['settings']['monthlyUpdate']>>) =>
   update((d) => ({ ...d, settings: { ...d.settings, monthlyUpdate: { ...monthlyOf(d.settings), ...patch } } }));
 
@@ -64,7 +65,7 @@ export function MonthlyUpdateModal({ data, update, onClose, go, onScan, onImport
         return { ...rest, balance: bal[a.id], ...(isFx(a) && fxv[a.id] !== undefined ? { fxBalance: fxv[a.id] } : {}), updatedAt: t };
       }),
       settings: focus ? d.settings : { ...d.settings, monthlyUpdate: { ...monthlyOf(d.settings), doneMonth: month, snoozeUntil: undefined } },
-    }));
+    }), 'update');
     toast(focus ? `Balances saved for ${touched.size} account${touched.size === 1 ? '' : 's'} ✓` : `Accounts updated for ${new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} ✓`);
     onClose();
   };

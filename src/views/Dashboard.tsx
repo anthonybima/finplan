@@ -1,3 +1,4 @@
+import { GrowthBadges } from '../components/Growth';
 import { DemoBanner } from '../components/DemoBanner';
 import { usdOf } from '../lib/fx';
 import { useEffect, useMemo, useState } from 'react';
@@ -44,7 +45,7 @@ export default function Dashboard({ data, update, go, weeklyDue, askClaude }: Vi
       )}
       <DemoBanner data={data} update={update} />
       <div className="grid g4 keep">
-        <Stat icon={<Wallet size={15} />} label="Net worth" value={<>{money(b.netWorth, true)}<div className="small muted" style={{ fontWeight: 500 }}>≈ {usdOf(data.settings, b.netWorth)}</div></>} delta={nwPrev != null ? `${b.netWorth >= nwPrev ? '▲' : '▼'} ${money(Math.abs(b.netWorth - nwPrev), true)} since last review` : `${money(b.assets, true)} assets · ${money(b.liabilities, true)} debt`} tone={nwPrev != null ? (b.netWorth >= nwPrev ? 'pos' : 'neg') : undefined} />
+        <Stat icon={<Wallet size={15} />} label="Net worth" value={<>{money(b.netWorth, true)}<div className="small muted" style={{ fontWeight: 500 }}>≈ {usdOf(data.settings, b.netWorth)}</div></>} delta={<>{nwPrev != null ? `${b.netWorth >= nwPrev ? '▲' : '▼'} ${money(Math.abs(b.netWorth - nwPrev), true)} since last review` : `${money(b.assets, true)} assets · ${money(b.liabilities, true)} debt`}<br /><GrowthBadges data={data} /></>} tone={nwPrev != null ? (b.netWorth >= nwPrev ? 'pos' : 'neg') : undefined} />
         <Stat icon={<TrendingUp size={15} />} label="Income this month" value={money(cur.income, true)} delta={prev.income ? `vs ${money(prev.income, true)} last month` : undefined} />
         <Stat icon={<PiggyBank size={15} />} label="Spent this month" value={money(cur.expense, true)} delta={prev.expense ? `${cur.expense > prev.expense ? '▲' : '▼'} vs ${money(prev.expense, true)} last month` : undefined} tone={cur.expense > prev.expense ? 'neg' : 'pos'} />
         <Stat icon={<HeartPulse size={15} />} label="Avg savings rate" value={pct(h.avg.savingsRate, 0)} delta={`Emergency fund ${h.efMonths >= 99 ? '∞' : h.efMonths.toFixed(1)} mo`} tone={h.avg.savingsRate >= 0.2 ? 'pos' : 'neg'} />

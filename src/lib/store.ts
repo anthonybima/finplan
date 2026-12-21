@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { AppData, Settings } from './types';
+import type { AppData, HistorySrc, Settings } from './types';
+import { seedHistory, withBalanceHistory } from './history';
 import { NEWS_SOURCES } from './news';
 import { today } from './format';
 
+
+/** The data updater every view receives; `src` tells the balance history where a batch came from. */
+export type Update = (fn: (d: AppData) => AppData, src?: HistorySrc) => void;
 
 export const DEFAULT_FEEDS = NEWS_SOURCES.filter((n) => n.on).map((n) => n.url);
 
@@ -50,7 +54,7 @@ export function migrate(d: AppData): AppData {
     d.settings.feeds = [...new Set([...(d.settings.feeds || []), ...DEFAULT_FEEDS])];
     d.settings.newsV2 = true;
   }
-  return d;
+  return seedHistory(d); // accounts without a balance history get their first reading
 }
 
 /** App state, persisted by the caller. A new `initial` (data that arrived from elsewhere) replaces the state without being persisted back. */
@@ -62,8 +66,10 @@ export function useAppData(initial: AppData | null, persist: (d: AppData | null)
     if (skip.current) { skip.current = false; return; }
     persist(data);
   }, [data, initial]);
-  const update = useCallback((fn: (d: AppData) => AppData) => setData((d) => (d ? fn(d) : d)), []);
-  return { data, setData, update };
+  // THE choke point for balance history: every change of the data goes through here, so every path (edit, monthly update, bulk edit, imports, statements, sync) is recorded once. `src` says where a batch came from.
+  const update = useCallback((fn: (d: AppData) => AppData, src?: HistorySrc) => setData((d) => (d ? withBalanceHistory(d, fn(d), undefined, src) : d)), []);
+  const replace = useCallback((v: AppData | null) => setData((d) => (v ? withBalanceHistory(d, v) : v)), []);
+  return { data, setData: replace, update };
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);

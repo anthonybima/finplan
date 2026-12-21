@@ -57,7 +57,7 @@ export function PasskeyCard() {
       ))}
       <label className="field" style={{ marginTop: 6 }}>Sign out after being idle for
         <select className="input" value={r.idleMinutes} disabled={busy} onChange={(e) => setRule({ idleMinutes: Number(e.target.value) })}>{sec.idleChoices.map((m) => <option key={m} value={m}>{m} minutes</option>)}</select>
-        <span className="small muted">{sec.idleEffective < r.idleMinutes ? `This server allows at most ${sec.idleMax} minutes, so ${sec.idleEffective} applies.` : `Currently ${sec.idleEffective} minutes.`}</span></label>
+        <span className="small muted">{sec.idleEffective < r.idleMinutes ? `This server allows at most ${sec.idleMax} minutes, so ${sec.idleEffective} applies.` : `Currently ${sec.idleEffective} minutes (default ${sec.defaults.idleMinutes}).`}</span></label>
 
       <div className="small muted" style={{ margin: '14px 0 4px' }}>Recovery codes</div>
       <p className="small" style={{ marginTop: 0 }}>{sec.recoveryLeft ? `${sec.recoveryLeft} of 10 codes left.` : 'No codes yet.'} Each code signs you in once if you lose your device. Generating new codes cancels the old ones.</p>

@@ -1,3 +1,4 @@
+import type { Update } from '../lib/store';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileUp, FileSpreadsheet, Trash2, Plus, Upload, Sparkles, ArrowRight, Check } from 'lucide-react';
 import { Modal, Seg, toast } from './ui';
@@ -20,7 +21,7 @@ type What = 'auto' | 'accounts' | 'portfolio';
 const KINDS: { v: AccountKind; l: string }[] = [{ v: 'bank', l: 'Bank' }, { v: 'ewallet', l: 'E-wallet' }, { v: 'cash', l: 'Cash' }, { v: 'investment', l: 'Investment' }, { v: 'asset', l: 'Asset' }, { v: 'debt', l: 'Debt' }, { v: 'receivable', l: 'Loan given (piutang)' }];
 
 interface Table { id: string; grid: Grid; kind: TableKind; amap: AccountMap; pmap: PortfolioMap }
-interface Props { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; go?: (p: Page) => void; what?: What; onNeedBalances?: (ids: string[]) => void }
+interface Props { data: AppData; update: Update; onClose: () => void; go?: (p: Page) => void; what?: What; onNeedBalances?: (ids: string[]) => void }
 
 export default function ImportData({ data, update, onClose, go, what: what0 = 'auto', onNeedBalances }: Props) {
   const [what, setWhat] = useState<What>(what0);
@@ -124,7 +125,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
     if (!rows.length) { toast('Tick at least one account'); return; }
     let msg = ''; let need: string[] = [];
     // new accounts go to the portfolio chosen in Portfolio (if one is)
-    update((d) => { const pf = selectedPortfolio(d.settings); const r = applyAccounts(d, rows, pf !== 'all' && pf !== MAIN ? pf : undefined); need = r.needBalance; msg = `${r.updated} updated, ${r.added} added${pf !== 'all' && r.added ? ` to ${portfolioList(d.settings).find((p) => p.id === pf)?.name}` : ''}${r.insured ? `, ${r.insured} to Insurance` : ''}`; return r.data; });
+    update((d) => { const pf = selectedPortfolio(d.settings); const r = applyAccounts(d, rows, pf !== 'all' && pf !== MAIN ? pf : undefined); need = r.needBalance; msg = `${r.updated} updated, ${r.added} added${pf !== 'all' && r.added ? ` to ${portfolioList(d.settings).find((p) => p.id === pf)?.name}` : ''}${r.insured ? `, ${r.insured} to Insurance` : ''}`; return r.data; }, 'import');
     setTimeout(() => {
       toast(`Accounts saved: ${msg}${need.length ? ` · ${need.length} need a balance` : ''}`);
       onClose(); if (need.length) onNeedBalances?.(need); // portfolio positions are opt-in (button below), never saved after accounts

@@ -416,9 +416,10 @@ async function verifyLogin(email, key, ip) {
 /* ------------------------------------------------------------------ passkeys (WebAuthn) + per-user security rules */
 // Face ID / Touch ID / Windows Hello / Android fingerprint sign-in. No libraries: a minimal CBOR reader and node:crypto.
 // Only the public key is stored; the private key never leaves the user's device. User verification (biometric/PIN) is always required.
-const SEC_DEFAULTS = { passkeyPrompt: true, stepUp: true, passkeyOnly: false, idleMinutes: 60, newDeviceAlert: true };
+const SEC_DEFAULTS = { passkeyPrompt: true, stepUp: true, passkeyOnly: false, idleMinutes: 15, newDeviceAlert: true };
 const IDLE_CHOICES = [15, 30, 60, 120];
 const parseSec = (json) => { let j = {}; try { j = JSON.parse(json || '{}'); } catch { /* defaults */ } return { ...SEC_DEFAULTS, ...j }; };
+const rawSec = (uid) => { try { return JSON.parse(one('SELECT security FROM users WHERE id=?', uid)?.security || '{}'); } catch { return {}; } };
 const secOf = (uid) => parseSec(one('SELECT security FROM users WHERE id=?', uid)?.security);
 const idleOf = (sec) => Math.min(IDLE_MIN, sec.idleMinutes); // the lower of the server's limit (SESSION_IDLE_MIN) and the user's choice
 /** Sensitive actions need a confirmation (biometric or password) from the last `minutes`. `force` = even when the user switched the rule off. Client: 403 {error:'stepup'} → prompt → retry. */
@@ -651,16 +652,16 @@ async function handleSecurity(req, res, p, m, me, ip) {
   if (m === 'POST' && p === '/api/security/ack') { run('UPDATE sign_ins SET ack=1 WHERE uid=?', me.uid); return send(res, 200, { ok: true }); }
   if (m === 'PUT' && p === '/api/security') {
     requireStepUp(me, 5, true);
-    const b = await json(req), next = { ...me.sec };
+    const b = await json(req), next = { ...me.sec }, stored = rawSec(me.uid); // `stored` keeps only what the user set, so a default that later changes still applies to those who never chose
     for (const k of Object.keys(SEC_DEFAULTS)) if (k in b) {
       if (k === 'idleMinutes' ? !IDLE_CHOICES.includes(b[k]) : typeof b[k] !== 'boolean') throw new HttpError(400, `Bad value for ${k}`);
-      next[k] = b[k];
+      next[k] = stored[k] = b[k];
     }
     if (next.passkeyOnly && !me.sec.passkeyOnly) { // never lock the account owner out
       const n = myPasskeys(me.uid).length;
       if (n < 1 || (n < 2 && !recoveryLeft(me.uid))) throw new HttpError(409, 'Add a second passkey or generate recovery codes first');
     }
-    run('UPDATE users SET security=? WHERE id=?', JSON.stringify(next), me.uid); audit(me.uid, 'security.update', next);
+    run('UPDATE users SET security=? WHERE id=?', JSON.stringify(stored), me.uid); audit(me.uid, 'security.update', next);
     return send(res, 200, { rules: next, idleEffective: idleOf(next) });
   }
   if (m === 'POST' && p === '/api/recovery/generate') { requireStepUp(me, 5, true); return send(res, 200, { codes: newRecoveryCodes(me.uid) }); }

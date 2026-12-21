@@ -12,6 +12,7 @@ import { valueIDR, costIDR } from './holdings';
 import { today } from './format';
 import { reminderState } from './reminders';
 import { wealthByYear } from './wealthYears';
+import { growthContext } from './growth';
 
 const r0 = (n: number) => Math.round(n);
 const pct = (n: number) => Math.round(n * 1000) / 10;
@@ -38,6 +39,7 @@ export function buildContext(d: AppData, o: ContextOptions = { includeNames: tru
     asOf: today(), currency: 'IDR', usdIdr: rate, user: o.includeNames ? d.settings.name || undefined : undefined,
     balanceSheet: { netWorth: r0(b.netWorth), assets: r0(b.assets), liabilities: r0(b.liabilities), liquidCash: r0(b.liquid), invested: r0(b.invested), monthlyDebtPayments: r0(b.debtPayments) },
     insurance: (d.policies || []).map((p, i) => ({ name: o.includeNames ? p.name : `Policy ${i + 1}`, type: p.type, insurer: o.includeNames ? p.insurer : undefined, coverage: p.coverage, currency: p.currency || 'IDR', premium: p.premium, premiumFreq: p.premiumFreq, endDate: p.endDate, status: p.status, note: 'protection, not counted in net worth' })),
+    growth: growthContext(d, o.includeNames), // monthly % change per portfolio (balance change incl. deposits / withdrawals, not return)
     accounts: d.accounts.map((a, i) => ({ name: name(a.name, i, a.kind), kind: a.kind, assetClass: a.assetClass, balance: r0(a.balance), interestRatePct: a.interestRate, monthlyPayment: a.monthlyPayment, updated: a.updatedAt, openedYear: a.opened, termMonths: a.tenorMonths, maturity: a.maturity, syncedFrom: a.synced, bankOrApp: o.includeNames ? groupOf(a) : undefined, currency: a.currency || 'IDR', amountInCurrency: a.currency && a.currency !== 'IDR' ? a.fxBalance : undefined, balanceNotEntered: a.needsBalance || undefined, loan: a.loan ? { direction: a.loan.direction, principal: a.loan.principal, start: a.loan.start, due: a.loan.due, paymentsRecorded: a.loan.payments?.length || undefined, counterparty: o.includeNames ? a.loan.counterparty || undefined : undefined, note: o.includeNames ? a.loan.note?.slice(0, 80) || undefined : undefined } : undefined })),
     portfolio: {
       positions: holdings.length,

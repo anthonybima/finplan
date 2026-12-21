@@ -494,3 +494,8 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
   .sel-scope:not(.selecting) .sel-col { display: none; }
   .sb-acts { display: none; } .sb-more { display: inline-block; }
 }
+.idle-warn { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 9999; background: #b45309; color: #fff; border: 0; border-radius: 999px; padding: 10px 18px; font-weight: 700; box-shadow: 0 6px 24px rgba(0,0,0,.3); cursor: pointer; }
+.growth-badge { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 8px; background: var(--chip, rgba(128,128,128,.14)); max-width: 100%; }
+.growth-badge.pos, .gd.pos { color: var(--good); } .growth-badge.neg, .gd.neg { color: var(--bad); }
+.gd { font-size: 11px; font-weight: 600; margin-left: 6px; white-space: nowrap; }
+.w-growth { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

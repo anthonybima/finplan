@@ -16,6 +16,7 @@ import { loansOf } from './loans';
 import { FREQ, perYear, typeLabel, type Policy } from './insurance';
 import { MAIN, ownerOf, portfolioList, portfolioOf } from './portfolios';
 import { wealthByYear } from './wealthYears';
+import { accountChange } from './growth';
 import type { SptResult } from './spt';
 
 type Ids = Set<string> | null | undefined;
@@ -32,8 +33,8 @@ export function accountsSpec(d: AppData, ids: Ids, pf = 'all', all = d.accounts)
   const list = pick(all, ids), pfs = portfolioList(d.settings);
   return {
     title: 'Accounts', subtitle: `${pfNameOf(d, pf)} · ${sub(ids, list.length, String(all.length))}`, filename: file('accounts', pfNameOf(d, pf)),
-    columns: [T('name', 'Account', 28), T('group', 'Bank / app'), T('kind', 'Type'), T('owner', 'Owner'), T('portfolio', 'Portfolio'), T('ref', 'Account no.'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('balance', 'Balance (Rp)'), { key: 'rate', label: 'Interest', type: 'percent' }, { key: 'opened', label: 'Since' }, { key: 'maturity', label: 'Maturity', type: 'date' }, { key: 'updated', label: 'Updated', type: 'date' }],
-    rows: list.map((a) => ({
+    columns: [T('name', 'Account', 28), T('group', 'Bank / app'), T('kind', 'Type'), T('owner', 'Owner'), T('portfolio', 'Portfolio'), T('ref', 'Account no.'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('balance', 'Balance (Rp)'), { key: 'rate', label: 'Interest', type: 'percent' }, { key: 'opened', label: 'Since' }, { key: 'maturity', label: 'Maturity', type: 'date' }, { key: 'dlast', label: 'Δ last update', type: 'percent' }, { key: 'dmom', label: 'Δ MoM', type: 'percent' }, { key: 'updated', label: 'Updated', type: 'date' }],
+    rows: list.map((a) => ({ ...(({ last, mom }) => ({ dlast: last?.pct ?? null, dmom: mom?.pct ?? null }))(accountChange(a)),
       name: a.name, group: groupOf(a) === 'Other' ? '' : groupOf(a), kind: KIND_LABEL[a.kind] + (a.assetClass && a.kind !== 'debt' ? ` · ${short(a.assetClass)}` : ''), owner: ownerOf(a, d.settings),
       portfolio: pfs.find((p) => p.id === portfolioOf(a))?.name || 'Personal', ref: a.ref || refOf(a.accountNo) || '', currency: a.currency || 'IDR',
       native: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * (isFx(a) ? a.fxBalance ?? 0 : a.balance), balance: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * a.balance,

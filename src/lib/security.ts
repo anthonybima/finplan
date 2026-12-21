@@ -21,7 +21,8 @@ export const RULE_TEXT: { key: Exclude<keyof Rules, 'idleMinutes'>; label: strin
 
 /** The idle sign-out time (minutes) this account uses; the server enforces it, the screen locks at the same moment. */
 const K_IDLE = 'finplan.idleMin', EV = 'finplan:idle';
-export const idleMin = (): number => { try { return Number(localStorage.getItem(K_IDLE)) || 60; } catch { return 60; } };
+export const DEFAULT_IDLE_MIN = 15; // secure default; the server's per-user rule (and SESSION_IDLE_MIN cap) overrides it once known
+export const idleMin = (): number => { try { return Number(localStorage.getItem(K_IDLE)) || DEFAULT_IDLE_MIN; } catch { return DEFAULT_IDLE_MIN; } };
 export function setIdleMin(n: number) { try { localStorage.setItem(K_IDLE, String(n)); } catch { /* */ } window.dispatchEvent(new Event(EV)); }
 export const useIdleMin = () => useSyncExternalStore((cb) => { window.addEventListener(EV, cb); return () => window.removeEventListener(EV, cb); }, idleMin);
 export const idleMsg = (m = idleMin()) => `Signed out after ${m} minutes without activity. Sign in again.`;

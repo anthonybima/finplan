@@ -11,6 +11,9 @@ import { directionOf, isLoan, loanDraft, loanName, syncLoan, type Direction } fr
 import { useIntent } from '../lib/intent';
 import { KIND_LABEL } from '../lib/accountKinds';
 import { WEALTH_TABS } from '../lib/pages';
+import { AcctDelta, GrowthBadges, GrowthCard } from '../components/Growth';
+import { accountChange, deltaText, deltaTone } from '../lib/growth';
+import { duplicateOf } from '../lib/history';
 
 /** " (net 3.2% after 20% tax)" for time deposits: Indonesian final tax on deposit interest. */
 const netNote = (a: Account) => classOf(a) === 'deposit' && a.interestRate ? ` (net ${+netOfTax(a.interestRate).toFixed(2)}% after 20% tax)` : '';
@@ -129,7 +132,7 @@ function CompactList({ data, by, reveal, onOpen, missing, onEnter }: { data: Vie
   const Row = ({ a }: { a: Account }) => (
     <button className="cl-acct" onClick={() => onOpen(a)}>
       <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<OwnerTag a={a} /><span className="cl-sub">{[by !== 'bank' && groupOf(a) !== 'Other' && groupOf(a) !== a.name ? groupOf(a) : '', by !== 'type' ? KIND_LABEL[a.kind] : '', showNo(a, reveal), a.interestRate ? `${a.interestRate}%` : '', a.tenorMonths ? fmtTenor(a.tenorMonths) : '', a.maturity ? maturityLabel(a.maturity).split(' · ')[0] : ''].filter(Boolean).join(' · ')}</span></span>
-      <span className={`cl-amt ${a.kind === 'debt' ? 'neg' : ''}`}>{a.needsBalance ? <span className="muted small">not entered</span> : isFx(a) ? <>{a.kind === 'debt' ? '−' : ''}{fmtFx(a.fxBalance ?? 0, a.currency)}<span className="cl-sub r">≈ {money(a.balance, true)}</span></> : <>{a.kind === 'debt' ? '−' : ''}{money(a.balance, true)}</>}</span>
+      <span className={`cl-amt ${a.kind === 'debt' ? 'neg' : ''}`}>{a.needsBalance ? <span className="muted small">not entered</span> : isFx(a) ? <>{a.kind === 'debt' ? '−' : ''}{fmtFx(a.fxBalance ?? 0, a.currency)}<span className="cl-sub r">≈ {money(a.balance, true)}</span></> : <>{a.kind === 'debt' ? '−' : ''}{money(a.balance, true)}</>}<AcctDelta a={a} /></span>
     </button>
   );
   return (
@@ -222,7 +225,7 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
 function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; update: ViewProps['update']; onEditLoan: (a: Account) => void; onNewLoan: (d: Direction) => void }) {
   const fx = usedCurrencies(data).length > 0, drafts = (full.allocations || []).filter((a) => a.status === 'draft').length;
   const T = (v: string, extra = '') => ({ v, l: WEALTH_TABS[v].label + extra });
-  const tabs = [T('alloc'), ...(cur === 'all' ? [T('split', drafts ? ` (${drafts})` : '')] : []), T('currency'), ...(fx ? [T('rates')] : []), T('year'), T('loans'), T('spt')];
+  const tabs = [T('alloc'), T('growth'), ...(cur === 'all' ? [T('split', drafts ? ` (${drafts})` : '')] : []), T('currency'), ...(fx ? [T('rates')] : []), T('year'), T('loans'), T('spt')];
   const [tab, setTab] = useState(() => { try { return localStorage.getItem('finplan.wealthTab') || 'alloc'; } catch { return 'alloc'; } });
   const pick = (v: string) => { const n = tab === v ? 'none' : v; setTab(n); try { localStorage.setItem('finplan.wealthTab', n); } catch { /* */ } };
   const [loanFocus, setLoanFocus] = useState<string>();
@@ -233,6 +236,7 @@ function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: Vi
       <div className="tabs-row">{tabs.map((t) => <button key={t.v} className={`chip ${tab === t.v ? 'on' : ''}`} onClick={() => pick(t.v)}>{t.l}</button>)}</div>
       {tab === 'split' && cur === 'all' && <IncomeSplit data={full} update={update} />}
       {tab === 'alloc' && <AllocationCard data={data} update={update} />}
+      {tab === 'growth' && <GrowthCard data={data} />}
       {tab === 'currency' && <CurrencyCard data={data} />}
       {tab === 'rates' && fx && <RatesCard data={data} update={update} />}
       {tab === 'year' && data.accounts.length > 0 && <ByYear data={data} />}
@@ -332,13 +336,14 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {view === 'compact' ? (
         <div className="card w-sum clickable" role="button" tabIndex={0} title="Tap to see how net worth is calculated" onClick={() => setShowCalc(true)} onKeyDown={(e) => { if (e.key === 'Enter') setShowCalc(true); }}>
           <div className="w-nw"><span className="small muted">Net worth{cur !== 'all' && <> · {pfs.find((p) => p.id === cur)?.name}</>}</span><b>{money(b.netWorth, true)}</b><span className="small muted">≈ {usdOf(data.settings, b.netWorth)}</span></div>
+          <GrowthBadges data={data} />
           <div className="w-mini"><span className="small muted">Assets</span><b>{money(b.assets, true)}</b></div>
           <div className="w-mini"><span className="small muted">− Debt</span><b className="neg">{money(b.liabilities, true)}</b></div>
           <div className="w-mini"><span className="small muted">Cash <span className="hide-m">(in assets)</span></span><b>{money(b.liquid, true)}</b></div>
           <div className="w-eq small muted">Net worth = assets − debt (cash is part of assets). <span className="linklike">Tap to see the calculation{data.accounts.some((a) => a.needsBalance || (!a.balance && !a.synced)) ? ' and what is not counted' : ''} ›</span></div>
         </div>
       ) : <div className="grid g4 keep">
-        <div onClick={() => setShowCalc(true)} className="clickable" title="Tap to see how net worth is calculated"><Stat label="Net worth" value={money(b.netWorth, true)} delta={`≈ ${usdOf(data.settings, b.netWorth)} · how? ›`} /></div>
+        <div onClick={() => setShowCalc(true)} className="clickable" title="Tap to see how net worth is calculated"><Stat label="Net worth" value={money(b.netWorth, true)} delta={<>{`≈ ${usdOf(data.settings, b.netWorth)} · how? ›`} <GrowthBadges data={data} /></>} /></div>
         <Stat label="Total assets" value={money(b.assets, true)} delta={`≈ ${usdOf(data.settings, b.assets)}`} />
         <Stat label="Liquid cash" value={money(b.liquid, true)} delta={`≈ ${usdOf(data.settings, b.liquid)}`} />
         <Stat label="Debt" value={money(b.liabilities, true)} delta={b.debtPayments ? `${money(b.debtPayments)}/mo payments` : undefined} />
@@ -364,7 +369,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
                 <div className="ico"><I size={18} /></div>
                 <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
                   <div className="small muted">{a.assetClass && a.kind !== 'debt' ? ASSUMPTIONS[a.assetClass].label.split(' (')[0] : KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''}{a.interestRate ? ` · ${a.interestRate}%/yr${netNote(a)}` : ''}{a.tenorMonths ? ` · ${fmtTenor(a.tenorMonths)}` : ''}{a.maturity ? ` · ${maturityLabel(a.maturity)}` : ''}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}{a.synced ? ' · auto-synced' : ''}</div></div>
-                <div className={`amt ${a.kind === 'debt' ? 'neg' : ''}`}><Bal a={a} block /></div>
+                <div className={`amt ${a.kind === 'debt' ? 'neg' : ''}`}><Bal a={a} block /><AcctDelta a={a} /></div>
               </div>); })}
           </Card>
         ))}
@@ -385,7 +390,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
                       {a.assetClass && k !== 'debt' ? ASSUMPTIONS[a.assetClass].label + ' · ' : ''}
                       {groupOf(a) !== 'Other' && groupOf(a) !== a.name ? `${groupOf(a)} · ` : ''}{showNo(a, reveal) ? <><AcctNo a={a} reveal={reveal} /> · </> : ''}{a.synced ? 'auto-synced · ' : ''}{a.interestRate ? `${a.interestRate}%/yr${netNote(a)} · ` : ''}{a.tenorMonths ? `${fmtTenor(a.tenorMonths)} · ` : ''}{a.maturity ? `${maturityLabel(a.maturity)} · ` : ''}{a.monthlyPayment ? `${money(a.monthlyPayment)}/mo · ` : ''}{a.updatedAt ? `updated ${fmtDate(a.updatedAt)}` : 'not updated yet'}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}
                     </div></div>
-                  <div className={`amt ${k === 'debt' ? 'neg' : ''}`}><Bal a={a} block /></div>
+                  <div className={`amt ${k === 'debt' ? 'neg' : ''}`}><Bal a={a} block /><AcctDelta a={a} /></div>
                 </div>
               ))}
             </Card>
@@ -464,9 +469,6 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
   );
 }
 
-/** A copy of an account to save as a new one: new id, " (copy)" name; account number and sync link are not copied. */
-const duplicateOf = (x: Account): Account => { const { accountNo, ref, synced, needsBalance, ...rest } = x; void accountNo; void ref; void synced; void needsBalance; return { ...rest, id: uid(), name: `${x.name} (copy)`, updatedAt: today() }; };
-
 function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; preset?: boolean; onDuplicate?: (copy: Account) => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
   const [x, setX] = useState<Account>(a ?? draft ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
@@ -529,7 +531,7 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
       <div className="row between mt">
         {a ? <div className="row">
           <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button>
-          {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x))}><Copy size={16} />Duplicate</button>}
+          {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x, uid()))}><Copy size={16} />Duplicate</button>}
         </div>   : draft && !preset ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
         <button className="btn primary" disabled={!canSave} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
@@ -556,7 +558,9 @@ function YearCell({ value, onSave, readOnly, title }: { value?: string; onSave?:
 }
 
 function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccountYear, setHoldingYear }: { data: ViewProps['data']; by: GroupBy; reveal: boolean; cur: string; update: ViewProps['update']; onBulk: (ids: string[]) => void; onEdit: (a: Account) => void; setAccountYear: (id: string, y?: string) => void; setHoldingYear: (id: string, y?: string) => void }) {
-  const sections = sectionsOf(by, data.accounts);
+  const [sortBy, setSortBy] = useState<null | 'last' | 'mom'>(null); // biggest rise first, inside each group
+  const chg = useMemo(() => { const m = new Map<string, ReturnType<typeof accountChange>>(); return (a: Account) => { let c = m.get(a.id); if (!c) m.set(a.id, c = accountChange(a)); return c; }; }, [data.accounts]);
+  const sections = sectionsOf(by, data.accounts).map((g) => (sortBy ? { ...g, list: [...g.list].sort((x, z) => (chg(z)[sortBy]?.pct ?? -Infinity) - (chg(x)[sortBy]?.pct ?? -Infinity)) } : g));
   const sel = useSelection(useMemo(() => sections.flatMap((g) => g.list.map((a) => a.id)), [sections.map((g) => g.list.map((a) => a.id).join()).join('|')])); // eslint-disable-line react-hooks/exhaustive-deps
   const [ask, setAsk] = useState<null | 'portfolio' | 'owner' | 'group'>(null);
   const pfs = portfolioList(data.settings);
@@ -585,9 +589,9 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
         <SelScope sel={sel}>
         <SelectionBar sel={sel} noun="Accounts" actions={actions} />
         <div className="scroll-x"><table className="table wealth-table">
-          <thead><tr><th className="sel-col"><SelHead sel={sel} label="Select all accounts" /></th><th>Account</th><th className="hide-m">{by === 'bank' ? 'Type' : 'Bank / app'}</th><th className="hide-m">Account no.</th><th>Currency</th><th>Since</th><th className="hide-m">Age</th><th className="r">Interest</th><th className="hide-m">Duration</th><th className="r">Balance</th><th className="hide-m">Updated</th></tr></thead>
+          <thead><tr><th className="sel-col"><SelHead sel={sel} label="Select all accounts" /></th><th>Account</th><th className="hide-m">{by === 'bank' ? 'Type' : 'Bank / app'}</th><th className="hide-m">Account no.</th><th>Currency</th><th>Since</th><th className="hide-m">Age</th><th className="r">Interest</th><th className="hide-m">Duration</th><th className="r">Balance</th><th className="r sortable" aria-sort={sortBy === 'last' ? 'descending' : 'none'}><button className="linklike" onClick={() => setSortBy(sortBy === 'last' ? null : 'last')} title="Change since the previous update (click to sort)">Δ last{sortBy === 'last' ? ' ↓' : ''}</button></th><th className="r hide-m sortable" aria-sort={sortBy === 'mom' ? 'descending' : 'none'}><button className="linklike" onClick={() => setSortBy(sortBy === 'mom' ? null : 'mom')} title="Change since the end of last month (click to sort)">Δ MoM{sortBy === 'mom' ? ' ↓' : ''}</button></th><th className="hide-m">Updated</th></tr></thead>
           <tbody>{sections.map((g) => [
-            <tr key={'g-' + g.name} className="group-row"><td className="sel-col"><input type="checkbox" className="sel-box" aria-label={`Select group ${g.name}`} checked={g.list.every((a) => sel.isSel(a.id))} onChange={() => sel.toggleGroup(g.list.map((a) => a.id))} /></td><td colSpan={8}><b>{g.name}</b> <span className="small muted">· {g.list.length}{(g as any).native != null ? ` · ${fmtFx((g as any).native, (g as any).code)}` : ''}{(g as any).code !== 'USD' ? ` · ≈ ${usdOf(data.settings, g.total)}` : ''}</span></td><td className={`r ${g.total < 0 ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><b>{money(g.total)}</b></td><td className="hide-m" /></tr>,
+            <tr key={'g-' + g.name} className="group-row"><td className="sel-col"><input type="checkbox" className="sel-box" aria-label={`Select group ${g.name}`} checked={g.list.every((a) => sel.isSel(a.id))} onChange={() => sel.toggleGroup(g.list.map((a) => a.id))} /></td><td colSpan={8}><b>{g.name}</b> <span className="small muted">· {g.list.length}{(g as any).native != null ? ` · ${fmtFx((g as any).native, (g as any).code)}` : ''}{(g as any).code !== 'USD' ? ` · ≈ ${usdOf(data.settings, g.total)}` : ''}</span></td><td className={`r ${g.total < 0 ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><b>{money(g.total)}</b></td><td /><td className="hide-m" /><td className="hide-m" /></tr>,
             ...g.list.map((a) => (
             <tr key={a.id} className={sel.isSel(a.id) ? 'picked' : ''} {...sel.press(a.id)}>
               <td className="sel-col"><SelBox sel={sel} id={a.id} label={a.name} /></td>
@@ -600,6 +604,8 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
               <td className="r small" style={{ whiteSpace: 'nowrap' }}>{a.interestRate != null ? `${a.interestRate}%` : <span className="muted">—</span>}</td>
               <td className="small hide-m" style={{ whiteSpace: 'nowrap' }}>{a.tenorMonths || a.maturity ? <>{a.tenorMonths ? fmtTenor(a.tenorMonths) : ''}{a.maturity && <span className="muted"> {a.tenorMonths ? '· ' : ''}{maturityLabel(a.maturity).split(' · ')[0]}</span>}</> : <span className="muted">—</span>}</td>
               <td className={`r ${a.kind === 'debt' ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><Bal a={a} block /></td>
+              <td className={`r small ${deltaTone(chg(a).last?.pct, a.kind === 'debt')}`} data-col="dlast" style={{ whiteSpace: 'nowrap' }} title={chg(a).last ? `${money(chg(a).last!.abs)} since ${fmtDate(chg(a).last!.from)}` : undefined}>{deltaText(chg(a).last?.pct) || <span className="muted">—</span>}</td>
+              <td className={`r small hide-m ${deltaTone(chg(a).mom?.pct, a.kind === 'debt')}`} data-col="dmom" style={{ whiteSpace: 'nowrap' }} title={chg(a).mom ? `${money(chg(a).mom!.abs)} since ${fmtDate(chg(a).mom!.from)}` : undefined}>{deltaText(chg(a).mom?.pct) || <span className="muted">—</span>}</td>
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}>{a.updatedAt ? fmtDate(a.updatedAt) : '—'}</td>
             </tr>))])}</tbody>
         </table></div>
