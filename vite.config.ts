@@ -39,5 +39,7 @@ export default defineConfig(({ mode }) => ({
     outDir: mode === 'single' ? 'dist-single' : mode === 'web' ? 'dist-web' : 'dist',
     chunkSizeWarningLimit: 2000,
     sourcemap: false, // don't publish source maps
+    // React in its own file: it stays cached across app updates (the single-file build has no chunks)
+    rollupOptions: mode === 'single' ? {} : { output: { manualChunks: { 'react-vendor': ['react', 'react-dom', 'react/jsx-runtime'] } } },
   },
 }));

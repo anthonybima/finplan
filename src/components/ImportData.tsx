@@ -170,10 +170,10 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
             <div className="row mt-s" style={{ alignItems: 'center' }}>
               <div className="small muted grow">
                 <b>Templates:</b>{' '}
-                <a href="#" onClick={(e) => { e.preventDefault(); downloadText('finplan-import-template.xlsx', workbook(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); }}>Excel (accounts + portfolio)</a> ·{' '}
+                <a href="#" onClick={async (e) => { e.preventDefault(); downloadText('finplan-import-template.xlsx', await workbook(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); }}>Excel (accounts + portfolio)</a> ·{' '}
                 <a href="#" onClick={(e) => { e.preventDefault(); downloadText('finplan-accounts-template.csv', toCSV(accountsSheet())); }}>Accounts CSV</a> ·{' '}
                 <a href="#" onClick={(e) => { e.preventDefault(); downloadText('finplan-portfolio-template.csv', toCSV(portfolioSheet())); }}>Portfolio CSV</a> ·{' '}
-                <a href="#" onClick={(e) => { e.preventDefault(); downloadText('finplan-my-data.xlsx', workbook(data), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Edit it in Excel and import it back'); }}>My current data (Excel)</a>
+                <a href="#" onClick={async (e) => { e.preventDefault(); downloadText('finplan-my-data.xlsx', await workbook(data), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('Edit it in Excel and import it back'); }}>My current data (Excel)</a>
               </div>
               <button className="btn primary" disabled={!!busy} onClick={read}>{busy ? <Sparkles size={15} className="spin" /> : <ArrowRight size={15} />} {busy || 'Read'}</button>
             </div>

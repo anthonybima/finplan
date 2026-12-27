@@ -18,7 +18,10 @@ export default function Dashboard({ data, update, go, weeklyDue, askClaude }: Vi
   const rows = monthly(data.txns, 6);
   const cur = rows[rows.length - 1], prev = rows[rows.length - 2];
   const h = useMemo(() => healthMetrics(data), [data]);
-  const advice = useMemo(() => generateAdvice(data).filter((a) => a.level !== 'good').slice(0, 4), [data]);
+  // the rows below the first screen wait until it is painted and the browser is idle
+  const [below, setBelow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setBelow(true)); return () => clearTimeout(t); }, []);
+  const advice = useMemo(() => (below ? generateAdvice(data).filter((a) => a.level !== 'good').slice(0, 4) : []), [data, below]);
   const { from, to } = monthRange(0);
   const cats = byCategory(data.txns, from, to).slice(0, 7);
   const budgets = budgetStatus(data).slice(0, 5);
@@ -82,61 +85,63 @@ export default function Dashboard({ data, update, go, weeklyDue, askClaude }: Vi
         </Card>
       </div>
 
-      <div className="grid g3 mt">
-        <Card title="Spending this month">
-          {cats.length ? (
-            <>
-              <div style={{ height: 170 }}>
+      {below && <>
+        <div className="grid g3 mt">
+          <Card title="Spending this month">
+            {cats.length ? (
+              <>
+                <div style={{ height: 170 }}>
+                  <ResponsiveContainer>
+                    <PieChart><Pie isAnimationActive={false} data={cats} dataKey="value" nameKey="category" innerRadius={48} outerRadius={78} paddingAngle={2}>
+                      {cats.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    </Pie><Tooltip formatter={(v) => money(Number(v))} /></PieChart>
+                  </ResponsiveContainer>
+                </div>
+                {cats.slice(0, 5).map((c, i) => (
+                  <div key={c.category} className="kv"><span><span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 3, background: COLORS[i], marginRight: 7 }} />{c.category}</span><b>{money(c.value)}</b></div>
+                ))}
+              </>
+            ) : <div className="empty">No expenses yet this month.</div>}
+          </Card>
+          <Card title="Budgets" action={<button className="btn sm" onClick={() => go('plan')}>Manage</button>}>
+            {budgets.length ? budgets.map((s) => (
+              <div key={s.category} style={{ marginBottom: 12 }}>
+                <div className="row between small"><b>{s.category}</b><span className="muted">{money(s.spent, true)} / {money(s.limit, true)}</span></div>
+                <Progress value={s.pct} />
+              </div>
+            )) : <div className="empty">No budgets yet. <a href="#" onClick={(e) => { e.preventDefault(); go('plan'); }}>Create one</a></div>}
+          </Card>
+          <Card title="Net worth trend">
+            {nwSeries.length > 1 ? (
+              <div style={{ height: 230 }}>
                 <ResponsiveContainer>
-                  <PieChart><Pie isAnimationActive={false} data={cats} dataKey="value" nameKey="category" innerRadius={48} outerRadius={78} paddingAngle={2}>
-                    {cats.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                  </Pie><Tooltip formatter={(v) => money(Number(v))} /></PieChart>
+                  <LineChart data={nwSeries}>
+                    <CartesianGrid vertical={false} stroke="var(--line)" />
+                    <XAxis dataKey="date" tickFormatter={(d) => (d === 'Now' ? 'Now' : d.slice(5))} fontSize={11} tickLine={false} axisLine={false} />
+                    <YAxis tickFormatter={(v) => money(v, true)} width={64} fontSize={11} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
+                    <Tooltip formatter={(v) => money(Number(v))} />
+                    <Line dataKey="nw" name="Net worth" stroke="#0f766e" strokeWidth={2.5} dot={false} />
+                  </LineChart>
                 </ResponsiveContainer>
               </div>
-              {cats.slice(0, 5).map((c, i) => (
-                <div key={c.category} className="kv"><span><span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 3, background: COLORS[i], marginRight: 7 }} />{c.category}</span><b>{money(c.value)}</b></div>
-              ))}
-            </>
-          ) : <div className="empty">No expenses yet this month.</div>}
-        </Card>
-        <Card title="Budgets" action={<button className="btn sm" onClick={() => go('plan')}>Manage</button>}>
-          {budgets.length ? budgets.map((s) => (
-            <div key={s.category} style={{ marginBottom: 12 }}>
-              <div className="row between small"><b>{s.category}</b><span className="muted">{money(s.spent, true)} / {money(s.limit, true)}</span></div>
-              <Progress value={s.pct} />
-            </div>
-          )) : <div className="empty">No budgets yet. <a href="#" onClick={(e) => { e.preventDefault(); go('plan'); }}>Create one</a></div>}
-        </Card>
-        <Card title="Net worth trend">
-          {nwSeries.length > 1 ? (
-            <div style={{ height: 230 }}>
-              <ResponsiveContainer>
-                <LineChart data={nwSeries}>
-                  <CartesianGrid vertical={false} stroke="var(--line)" />
-                  <XAxis dataKey="date" tickFormatter={(d) => (d === 'Now' ? 'Now' : d.slice(5))} fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis tickFormatter={(v) => money(v, true)} width={64} fontSize={11} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
-                  <Tooltip formatter={(v) => money(Number(v))} />
-                  <Line dataKey="nw" name="Net worth" stroke="#0f766e" strokeWidth={2.5} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <div className="empty">Complete weekly reviews to build your net-worth history.</div>}
-        </Card>
-      </div>
+            ) : <div className="empty">Complete weekly reviews to build your net-worth history.</div>}
+          </Card>
+        </div>
 
-      <div className="grid g2 mt">
-        <Card title="Top advice" action={<button className="btn sm" onClick={() => go('advice')}>All advice</button>}>
-          <AdviceList items={advice} />
-        </Card>
-        <Card title="Financial news" action={<button className="btn sm" onClick={() => go('news')}>More</button>}>
-          {news.length ? news.map((n, i) => (
-            <a key={i} className="news-item" href={n.link} target="_blank" rel="noreferrer">
-              <div className="nt">{n.title}</div>
-              <div className="meta"><span>{n.source}</span>{n.date && <span>· {fmtDate(n.date)}</span>}</div>
-            </a>
-          )) : <div className="empty">Loading headlines… (open News to refresh)</div>}
-        </Card>
-      </div>
+        <div className="grid g2 mt">
+          <Card title="Top advice" action={<button className="btn sm" onClick={() => go('advice')}>All advice</button>}>
+            <AdviceList items={advice} />
+          </Card>
+          <Card title="Financial news" action={<button className="btn sm" onClick={() => go('news')}>More</button>}>
+            {news.length ? news.map((n, i) => (
+              <a key={i} className="news-item" href={n.link} target="_blank" rel="noreferrer">
+                <div className="nt">{n.title}</div>
+                <div className="meta"><span>{n.source}</span>{n.date && <span>· {fmtDate(n.date)}</span>}</div>
+              </a>
+            )) : <div className="empty">Loading headlines… (open News to refresh)</div>}
+          </Card>
+        </div>
+      </>}
     </>
   );
 }

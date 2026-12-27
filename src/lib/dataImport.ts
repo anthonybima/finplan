@@ -3,7 +3,6 @@
  * Every path ends in rows the user reviews before anything is saved.
  */
 import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
 import { syncLoan } from './loans';
 import type { Account, AccountKind, AppData, AssetClass, Holding, Source } from './types';
 import { uid } from './store';
@@ -29,6 +28,7 @@ export async function readGrids(file: File): Promise<{ grids: Grid[]; json?: any
   if (file.size > MAX_BYTES) throw new Error(`${file.name} is larger than 15 MB`);
   const n = file.name.toLowerCase();
   if (n.endsWith('.xlsx') || n.endsWith('.xls') || n.endsWith('.ods')) {
+    const XLSX = await import('xlsx');
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
     const grids = wb.SheetNames.map((sn) => {
       const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, dateNF: 'yyyy-mm-dd', defval: '' }) as unknown[][];
@@ -449,7 +449,8 @@ export function portfolioSheet(d?: AppData): (string | number)[][] {
 export const toCSV = (rows: (string | number)[][]) => Papa.unparse(rows.map((r) => r.map((c) => (c === '' || c == null ? '' : c))));
 
 /** Excel workbook with two sheets (Accounts, Portfolio): a blank template, or your current data to edit and re-import. */
-export function workbook(d?: AppData): Uint8Array {
+export async function workbook(d?: AppData): Promise<Uint8Array> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
   const a = XLSX.utils.aoa_to_sheet(accountsSheet(d)); a['!cols'] = [{ wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 9 }, { wch: 11 }, { wch: 16 }, { wch: 8 }];
   const p = XLSX.utils.aoa_to_sheet(portfolioSheet(d)); p['!cols'] = [{ wch: 9 }, { wch: 26 }, { wch: 10 }, { wch: 7 }, { wch: 11 }, { wch: 11 }, { wch: 9 }, { wch: 11 }, { wch: 12 }];

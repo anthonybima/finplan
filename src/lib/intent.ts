@@ -36,6 +36,12 @@ export function sendIntent(i: Intent) {
   for (const l of [...listeners]) deliver(l, pending);
 }
 
+/** A view's code is about to load: call the returned function once it has, so a slow download does not expire the waiting intent. */
+export function holdIntent() {
+  const w = pending && Date.now() - pending.at <= TTL ? pending : null;
+  return () => { if (w && !w.seen.size) w.at = Date.now(); };
+}
+
 /** Handle intents of these kinds while mounted (also one that was sent just before mounting). The handler may be a new function every render. */
 export function useIntent(kinds: IntentKind[], handler: (i: Intent) => void) {
   const h = useRef(handler); h.current = handler;

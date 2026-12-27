@@ -499,3 +499,12 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .growth-badge.pos, .gd.pos { color: var(--good); } .growth-badge.neg, .gd.neg { color: var(--bad); }
 .gd { font-size: 11px; font-weight: 600; margin-left: 6px; white-space: nowrap; }
 .w-growth { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* ---- page placeholder while a page's code loads ---- */
+.sk { border-radius: 8px; background: var(--line); animation: sk-pulse 1.2s ease-in-out infinite alternate; }
+.sk-title { height: 24px; width: min(180px, 70%); margin: 4px 0 8px; }
+.sk-sub { height: 12px; width: min(280px, 80vw); }
+.sk-line { height: 12px; width: 45%; margin-bottom: 10px; }
+.sk-block { height: 140px; }
+@keyframes sk-pulse { from { opacity: 1; } to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }

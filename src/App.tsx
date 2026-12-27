@@ -1,5 +1,5 @@
 import { serverMode } from './lib/serverCloud';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
   Activity, Search, Camera, Box,
@@ -15,9 +15,6 @@ import { replaceSource } from './lib/holdings';
 import { pluangConnectorAvailable, syncPluangConnector } from './lib/pluangConnector';
 import { syncPluangInto } from './lib/pluangMcp';
 import { MonthlyBanner, MonthlyUpdateModal } from './components/MonthlyUpdate';
-import SmartScan from './components/SmartScan';
-import ImportData from './components/ImportData';
-import AskClaude from './views/AskClaude';
 import { SaveChip } from './components/YourData';
 import { DevicePending, PendingDevicesBanner } from './components/Devices';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -33,19 +30,8 @@ import { pushRecent, type DoKind, type Item } from './lib/spotlight';
 import { monthlyOf, reminderLabel, reminderState, showReminderNotification } from './lib/reminders';
 import Welcome from './views/Welcome';
 import Dashboard from './views/Dashboard';
-import Transactions, { TxnModal } from './views/Transactions';
-import Plan from './views/Plan';
-import Wealth from './views/Wealth';
-import Analyst from './views/Analyst';
-import Risk from './views/Risk';
-import AdviceView from './views/AdviceView';
-import News from './views/News';
-import Weekly from './views/Weekly';
-import SettingsView from './views/SettingsView';
-import Connections from './views/Connections';
-import Markets from './views/Markets';
-import Recap from './views/Recap';
-import Visualize from './views/Visualize';
+import Skeleton from './components/Skeleton';
+import { LoadBoundary, preloadable } from './lib/preloadable';
 import { useViewMode } from './lib/viewMode';
 import { PAGES, type Page } from './lib/pages';
 
@@ -53,6 +39,35 @@ export type { Page };
 export interface ViewProps { data: AppData; update: Update; go: (p: Page) => void; openImport?: (what?: 'auto' | 'accounts' | 'portfolio') => void; askClaude?: (question: string) => void; enterBalances?: (ids: string[]) => void }
 
 const ICON: Record<Page, typeof LayoutDashboard> = { home: LayoutDashboard, markets: CandlestickChart, recap: Activity, txns: ArrowLeftRight, plan: Target, wealth: Wallet, connections: Plug, analyst: LineChart, visualize: Box, risk: ShieldAlert, advice: Sparkles, ask: Bot, news: Newspaper, weekly: CalendarCheck, settings: Cog };
+const Markets = preloadable(() => import('./views/Markets'));
+const Recap = preloadable(() => import('./views/Recap'));
+const Transactions = preloadable(() => import('./views/Transactions'));
+const Plan = preloadable(() => import('./views/Plan'));
+const Wealth = preloadable(() => import('./views/Wealth'));
+const Connections = preloadable(() => import('./views/Connections'));
+const Analyst = preloadable(() => import('./views/Analyst'));
+const Visualize = preloadable(() => import('./views/Visualize'));
+const Risk = preloadable(() => import('./views/Risk'));
+const AdviceView = preloadable(() => import('./views/AdviceView'));
+const AskClaude = preloadable(() => import('./views/AskClaude'));
+const News = preloadable(() => import('./views/News'));
+const Weekly = preloadable(() => import('./views/Weekly'));
+const SettingsView = preloadable(() => import('./views/SettingsView'));
+const TxnModal = preloadable(() => import('./views/Transactions').then((m) => ({ default: m.TxnModal })));
+const SmartScan = preloadable(() => import('./components/SmartScan'));
+const ImportData = preloadable(() => import('./components/ImportData'));
+/** The code each page needs beyond the first download (the Dashboard is part of it). Order = idle prefetch order. */
+const CHUNK: Partial<Record<Page, { prefetch: () => Promise<unknown> }>> = { markets: Markets, recap: Recap, wealth: Wealth, txns: Transactions, plan: Plan, connections: Connections, analyst: Analyst, visualize: Visualize, risk: Risk, advice: AdviceView, ask: AskClaude, news: News, weekly: Weekly, settings: SettingsView };
+const prefetch = (p: Page) => CHUNK[p]?.prefetch();
+/** Fetch a page's code as soon as the user points at, tabs to or touches its button. */
+const warm = (p: Page) => { const f = () => { prefetch(p); }; return { onPointerEnter: f, onFocus: f, onTouchStart: f }; };
+const idle = (f: () => void) => (window.requestIdleCallback ? window.requestIdleCallback(f) : window.setTimeout(f, 200));
+/** Once the Dashboard is up: the other pages one at a time while the browser is idle, then the dialogs. */
+function prefetchAll() {
+  const queue = [...Object.values(CHUNK), SmartScan, ImportData];
+  const next = () => { const c = queue.shift(); if (c) c.prefetch().then(() => idle(next)); };
+  idle(next);
+}
 const NAV = PAGES.map((p) => ({ ...p, icon: ICON[p.id] }));
 const MOBILE: Page[] = ['home', 'markets', 'recap', 'wealth'];
 
@@ -110,6 +125,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   // Inside Claude: pull the Pluang portfolio through Claude's Pluang connector when FinPlan opens (at most every 2 h).
   const pluangAuto = useRef(false);
   const hasData = !!data;
+  useEffect(() => { if (hasData) prefetchAll(); }, [hasData]);
   useEffect(() => {
     if (!hasData || pluangAuto.current) return;
     pluangAuto.current = true;
@@ -252,12 +268,12 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         <div className="logo"><Logo />FinPlan</div>
         <div style={{ padding: '0 10px 10px' }}><button className="btn spot-btn" onClick={() => setSpot(true)} aria-label="Search" title="Search (⌘K / Ctrl+K, or /)"><Search size={15} /> Search <kbd>{SHORTCUT()}</kbd></button></div>
         {NAV.map((n) => (
-          <button key={n.id} className={`nav-btn ${page === n.id ? 'active' : ''}`} onClick={() => go(n.id)}>
+          <button key={n.id} className={`nav-btn ${page === n.id ? 'active' : ''}`} onClick={() => go(n.id)} {...warm(n.id)}>
             <n.icon size={18} />{n.label}{n.id === 'weekly' && weeklyDue && <span className="dot" title="Weekly review due" />}{(n.id === 'home' || n.id === 'wealth') && monthlyDue && <span className="dot" title="Monthly account update due" />}
           </button>
         ))}
         <div style={{ marginTop: 18, padding: '0 10px' }}>
-          <button className="btn primary" style={{ width: '100%' }} onClick={() => setQuickAdd(true)}><Plus size={16} /> Add transaction</button>
+          <button className="btn primary" style={{ width: '100%' }} onClick={() => setQuickAdd(true)} {...warm('txns')}><Plus size={16} /> Add transaction</button>
         </div>
         <div className="user-chip">
           <Avatar u={session.user} size={30} />
@@ -273,14 +289,14 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         <UpdateBanner />
         <PendingDevicesBanner data={data} update={update} me={thisDev} />
         {rem && (page === 'home' || page === 'wealth') && <MonthlyBanner state={rem} data={data} update={update} onOpen={() => setMonthlyOpen(true)} />}
-        {views[page]}
+        <LoadBoundary key={page}><Suspense fallback={<Skeleton page={page} />}>{views[page]}</Suspense></LoadBoundary>
       </main>
 
       {page === 'txns' && <button className="fab alt" onClick={() => sendIntent({ t: 'txnScan' })} aria-label="Scan receipt"><Camera size={22} /></button>}
       {page !== 'ask' && <button className="fab" onClick={() => setQuickAdd(true)} aria-label="Add transaction"><Plus size={26} /></button>}
       <nav className="bottom-nav">
         {MOBILE.map((id) => { const n = NAV.find((x) => x.id === id)!; return (
-          <button key={id} className={page === id ? 'active' : ''} onClick={() => go(id)}><span className="ico-wrap"><n.icon size={21} />{id === 'home' && monthlyDue && <span className="dot" />}</span>{n.short || n.label.split(' ')[0]}</button>
+          <button key={id} className={page === id ? 'active' : ''} onClick={() => go(id)} {...warm(id)}><span className="ico-wrap"><n.icon size={21} />{id === 'home' && monthlyDue && <span className="dot" />}</span>{n.short || n.label.split(' ')[0]}</button>
         ); })}
         <button className={!MOBILE.includes(page) ? 'active' : ''} onClick={() => setSheet(true)}><Menu size={21} />More</button>
       </nav>
@@ -288,7 +304,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
         <div className="sheet-bg" onClick={() => setSheet(false)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             {NAV.filter((n) => !MOBILE.includes(n.id)).map((n) => (
-              <button key={n.id} onClick={() => go(n.id)}><n.icon size={22} />{n.label}</button>
+              <button key={n.id} onClick={() => go(n.id)} {...warm(n.id)}><n.icon size={22} />{n.label}</button>
             ))}
             <button onClick={onLock}><Lock size={22} />Lock</button>
             {viewMode === 'phone' && <button onClick={() => { setViewMode('auto'); setSheet(false); }}><Monitor size={22} />Desktop view</button>}
@@ -296,11 +312,13 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
           </div>
         </div>
       )}
-      {quickAdd && <TxnModal data={data} update={update} onClose={() => setQuickAdd(false)} />}
-      {monthlyOpen && <MonthlyUpdateModal data={data} update={update} go={go} onClose={() => setMonthlyOpen(false)} onScan={() => setScanOpen(true)} onImport={() => setImportOpen('accounts')} />}
-      {needBal && <MonthlyUpdateModal data={data} update={update} go={go} focusIds={needBal} onClose={() => setNeedBal(null)} onScan={() => setScanOpen(true)} onImport={() => setImportOpen('accounts')} />}
-      {scanOpen && <SmartScan data={data} update={update} onClose={() => setScanOpen(false)} />}
-      {importOpen && <ImportData data={data} update={update} go={go} what={importOpen} onClose={() => setImportOpen(null)} onNeedBalances={(ids) => { go('wealth'); setNeedBal(ids); }} />}
+      <LoadBoundary><Suspense fallback={null}>
+        {quickAdd && <TxnModal data={data} update={update} onClose={() => setQuickAdd(false)} />}
+        {monthlyOpen && <MonthlyUpdateModal data={data} update={update} go={go} onClose={() => setMonthlyOpen(false)} onScan={() => setScanOpen(true)} onImport={() => setImportOpen('accounts')} />}
+        {needBal && <MonthlyUpdateModal data={data} update={update} go={go} focusIds={needBal} onClose={() => setNeedBal(null)} onScan={() => setScanOpen(true)} onImport={() => setImportOpen('accounts')} />}
+        {scanOpen && <SmartScan data={data} update={update} onClose={() => setScanOpen(false)} />}
+        {importOpen && <ImportData data={data} update={update} go={go} what={importOpen} onClose={() => setImportOpen(null)} onNeedBalances={(ids) => { go('wealth'); setNeedBal(ids); }} />}
+      </Suspense></LoadBoundary>
       {spot && <Spotlight data={data} onClose={() => setSpot(false)} onPick={runSpot} />}
       <ToastHost />
     </div>

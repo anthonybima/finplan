@@ -1,5 +1,4 @@
 import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
 import type { AppData, CategoryRule, Settings, Txn, TxnType } from './types';
 import { wantsDraft } from './incomeSplit';
 import { parseAmount, parseDate, today } from './format';
@@ -25,6 +24,7 @@ export async function readFile(file: File): Promise<Sheet> {
   const name = file.name.toLowerCase();
   let grid: string[][];
   if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
+    const XLSX = await import('xlsx');
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
     const ws = wb.Sheets[wb.SheetNames[0]];
     grid = (XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, dateNF: 'yyyy-mm-dd', defval: '' }) as unknown[][])

@@ -10,7 +10,7 @@
  *   POST /api/logout                          (Bearer)
  *   GET  /api/me                              (Bearer) → {email, files, bytes}
  *   POST /api/password {key, newKey}          (Bearer) → {token}   (other sessions are signed out)
- *   GET  /api/data                            (Bearer) → {rev, data: AppData | null}
+ *   GET  /api/data                            (Bearer) → {rev, data: AppData | null}; ETag, 304 on If-None-Match
  *   GET  /api/data/rev                        (Bearer) → {rev}
  *   PUT  /api/data {baseRev?, settings?, upsert?, delete?, replace?}   (Bearer) → {rev}
  *   DELETE /api/data                          (Bearer) → {rev}     (wipe everything)
@@ -1169,7 +1169,11 @@ async function handle(req, res) {
       const d = readData(me.uid).data; if (!d) throw new HttpError(404, 'No data yet');
       return send(res, 200, d, 'application/json', { 'Content-Disposition': `attachment; filename=finplan-${new Date().toISOString().slice(0, 10)}.json` });
     }
-    if (m === 'GET' && p === '/api/data') return send(res, 200, readData(me.uid));
+    if (m === 'GET' && p === '/api/data') {
+      const etag = `W/"${sha(`${me.uid}:${revOf(me.uid)}`).slice(0, 32)}"`; // every write bumps rev
+      if (String(req.headers['if-none-match'] || '').split(',').some((t) => t.trim() === etag)) { res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' }); return res.end(); }
+      return send(res, 200, readData(me.uid), 'application/json', { ETag: etag });
+    }
     if (m === 'PUT' && p === '/api/data') return send(res, 200, applyData(me.uid, await json(req, MAX_BODY)));
     if (m === 'DELETE' && p === '/api/data') return send(res, 200, applyData(me.uid, {}, true));
   }
