@@ -28,7 +28,7 @@ import { ageLabel, normYear, wealthByYear } from '../lib/wealthYears';
 import { costIDR, editSynced, KEEP_ON_SYNC, SOURCE_LABEL, syncAccounts, valueIDR } from '../lib/holdings';
 import { detectInstitution, groupOf, knownGroups } from '../lib/institutions';
 import { cleanNo, fmtNo, refOf, showNo } from '../lib/accountNo';
-import BulkEditAccounts from '../components/BulkEditAccounts';
+import BulkEditAccounts, { parseAmount } from '../components/BulkEditAccounts';
 import { Dot, PortfolioBar, usePortfolio } from '../components/PortfolioBar';
 import { IncomeSplit } from '../components/IncomeSplit';
 import { ProjectionCard } from '../components/Projection';
@@ -46,11 +46,11 @@ const Ccy = ({ a }: { a: Account }) => <span className={`ccy-tag ${isFx(a) ? 'fx
 /** "+Rp 525.000" (FX gain / loss). */
 const gainText = (n: number) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
 const gainTone = (n: number) => (n > 0 ? 'pos' : n < 0 ? 'neg' : '');
-/** Under a foreign-currency amount: "avg Rp 16.250 · live Rp 16.500 · +Rp 525.000 (+1.5%)". */
+/** Under a foreign-currency amount: "avg Rp 16.250 · live Rp 16.500 · +Rp 525.000 (+1.5%)"; "rate … (manual)" for an own rate. */
 function FxLine({ a, s }: { a: Account; s: ViewProps['data']['settings'] }) {
   if (!isFx(a) || a.needsBalance) return null;
   const g = fxGain(a, s);
-  return <span className="small muted" data-testid="fx-line" style={{ display: 'block', whiteSpace: 'normal' }}>{a.avgRate ? `avg Rp ${fmtRate(a.avgRate)} · ` : ''}live Rp {fmtRate(rateOf(s, a.currency))}{g && <span className={gainTone(g.abs)}> · {gainText(g.abs)} ({g.pct < 0 ? '−' : '+'}{Math.abs(g.pct * 100).toFixed(1)}%)</span>}</span>;
+  return <span className="small muted" data-testid="fx-line" style={{ display: 'block', whiteSpace: 'normal' }}>{a.avgRate ? `avg Rp ${fmtRate(a.avgRate)} · ` : ''}{a.rate ? `rate Rp ${fmtRate(a.rate)} (manual)` : `live Rp ${fmtRate(rateOf(s, a.currency))}`}{g && <span className={gainTone(g.abs)}> · {gainText(g.abs)} ({g.pct < 0 ? '−' : '+'}{Math.abs(g.pct * 100).toFixed(1)}%)</span>}</span>;
 }
 
 /** Balance as the bank shows it: "US$ 12,500.00 ≈ Rp 206 jt" for foreign-currency accounts. */
@@ -115,7 +115,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
   };
   return (
     <Card title="Exchange rates" className="mt" action={<span className="row" style={{ gap: 6 }}><ExportMenu build={() => ratesSpec(data)} /><button className="btn sm" disabled={busy} onClick={refresh}>{busy ? 'Updating…' : 'Update rates'}</button></span>}>
-      <div className="small muted" style={{ marginTop: -6, marginBottom: 8 }}>Foreign-currency accounts are counted in rupiah at these rates. Type your bank's rate to override.</div>
+      <div className="small muted" style={{ marginTop: -6, marginBottom: 8 }}>Foreign-currency accounts are counted in rupiah at these rates, except accounts with a rate of their own. Type your bank's rate to override.</div>
       <div className="rates-row">
         {used.map((c) => { const ri = rateInfo(data.settings, c); const n = data.accounts.filter((a) => a.currency === c);
           return (
@@ -503,11 +503,10 @@ function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, u
   const setPrincipal = (principal: number) => setX((y) => ({ ...y, ...(!a && !balTouched ? (isFx(y) ? { fxBalance: principal } : { balance: principal }) : {}), loan: { direction: directionOf(y), counterparty: '', ...y.loan, principal: principal || undefined } }));
   const canSave = !!(x.name || x.loan?.counterparty?.trim());
   const synced = !!a?.synced; // fed by a connection: name, type, currency and balance are read-only
-  const [rate, setRate] = useState(() => rateOf(settings, x.currency)); // the rate typed here is saved for that currency
   const [avgKey, setAvgKey] = useState(0); // remounts the average-rate input when "Auto" is switched
-  const rated = isFx(x) && rate > 0 && rate !== rateOf(settings, x.currency) ? withRate(settings, x.currency!, rate, 'manual') : settings;
-  const valued = withFxCost(a, x, rated); // what saving will give: average rate and rupiah value
-  const computed = isFx(x) ? seedAvgRate(x, knownRate(rated, x.currency)) : undefined;
+  const [rateKey, setRateKey] = useState(0); // remounts the rate input on "Use app rate"
+  const valued = withFxCost(a, x, settings); // what saving will give: average rate and rupiah value
+  const computed = isFx(x) ? seedAvgRate(x, knownRate(x, settings)) : undefined;
   /** only the fields a re-sync keeps, and only those you changed */
   const saveSynced = () => {
     const y: Account = { ...withPortfolio(x, portfolioOf(x)), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened) };
@@ -525,13 +524,13 @@ function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, u
         }} placeholder="e.g. BCA, GoPay, Bibit, KPR BTN, FR0090 (DBS)" />{bondInfo(x.name) && <div className="small muted mt-xs">Government bond {bondInfo(x.name)!.code}{bondInfo(x.name)!.coupon ? ` · coupon ${bondInfo(x.name)!.coupon}% · matures ${new Date(bondInfo(x.name)!.maturity + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} (KSEI)` : ': enter its coupon and maturity'}</div>}</Field>
         <Field label="Type"><select className="input" disabled={synced} value={x.kind} onChange={(e) => { const kind = e.target.value as AccountKind; set({ kind, assetClass: kind === 'investment' ? 'mutualfund' : kind === 'asset' ? 'property' : undefined }); }}>
           {(Object.keys(KIND_LABEL) as AccountKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></Field>
-        <Field label="Currency"><select className="input" disabled={synced} value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; const reset = { avgRate: undefined, avgRateAuto: undefined }; setAvgKey((k) => k + 1); if (c === 'IDR') set({ currency: undefined, fxBalance: undefined, ...reset }); else { const r = rateOf(settings, c); setRate(r); set({ ...reset, currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
+        <Field label="Currency"><select className="input" disabled={synced} value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; const reset = { rate: undefined, avgRate: undefined, avgRateAuto: undefined }; setAvgKey((k) => k + 1); if (c === 'IDR') set({ currency: undefined, fxBalance: undefined, ...reset }); else { const r = rateOf(settings, c); set({ ...reset, currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
           {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.label}</option>)}</select></Field>
         {isFx(x) ? <>
           <Field label={`${loanKind ? 'Outstanding balance' : 'Balance'} in ${x.currency}`}><input className="input" inputMode="decimal" aria-label="Balance in currency" placeholder="e.g. 12500.50" defaultValue={x.fxBalance ?? ''} key={x.currency} onChange={(e) => { setBalTouched(true); set({ fxBalance: parseFxAmount(e.target.value) }); }} />
-            <div className="small muted mt-xs">≈ {money(idrValue({ ...valued, fxBalance: x.fxBalance ?? 0 }, rated))} at {fmtRate(valuationRate(valued, rated))}</div>{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>
-          <Field label={`${x.currency}/IDR rate`}><input className="input" inputMode="decimal" aria-label="Rate" defaultValue={rate || ''} key={'r' + x.currency} onChange={(e) => setRate(parseFxAmount(e.target.value))} />
-            <div className="small muted mt-xs">Used for all {x.currency} accounts. {rateInfo(settings, x.currency!).src === 'live' ? 'Live rate.' : 'Type your bank’s rate, or use Update rates in Portfolio.'}</div></Field>
+            <div className="small muted mt-xs">≈ {money(idrValue({ ...valued, fxBalance: x.fxBalance ?? 0 }, settings))} at {fmtRate(valuationRate(valued, settings))}</div>{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>
+          <Field label={`Rate for this account (Rp per ${x.currency})`}><input className="input" inputMode="decimal" aria-label={`Rate for this account (Rp per ${x.currency})`} placeholder={`app rate ${fmtRate(rateOf(settings, x.currency))}`} defaultValue={x.rate ? String(x.rate).replace('.', ',') : ''} key={'r' + x.currency + rateKey} onChange={(e) => { const v = parseAmount(e.target.value); set({ rate: v && v > 0 ? v : undefined }); }} />
+            <div className="small muted mt-xs">Only this account. Leave empty to follow the app's live rate.{x.rate ? <> <button type="button" className="linklike" onClick={() => { set({ rate: undefined }); setRateKey((k) => k + 1); }}>Use app rate</button></> : null}</div></Field>
           <Field label={`Average rate (Rp per ${x.currency})`}><input className="input" inputMode="decimal" aria-label={`Average rate (Rp per ${x.currency})`} placeholder={valued.avgRate ? fmtRate(valued.avgRate) : 'your kurs rata-rata'} defaultValue={x.avgRate ? String(Math.round(x.avgRate * 100) / 100).replace('.', ',') : ''} key={'avg' + x.currency + avgKey} onChange={(e) => set({ avgRate: parseFxAmount(e.target.value) || undefined, avgRateAuto: false })} />
             <label className="small row mt-xs" style={{ gap: 6, alignItems: 'center' }}><input type="checkbox" checked={x.avgRateAuto !== false} onChange={(e) => { setAvgKey((k) => k + 1); set(e.target.checked ? { avgRateAuto: true, avgRate: computed } : { avgRateAuto: false }); }} /> Auto from history</label>
             <div className="small muted mt-xs" data-testid="avg-hint">{computed ? `From history: Rp ${fmtRate(computed)}` : 'No history yet: the live rate starts the average.'}</div></Field>
@@ -575,7 +574,7 @@ function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, u
           <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button>
           {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x, uid()))}><Copy size={16} />Duplicate</button>}
         </div>   : draft && !preset ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
-        <button className="btn primary" disabled={!canSave} onClick={() => { if (synced) { saveSynced(); return; } const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: idrValue({ ...valued, fxBalance: x.fxBalance }, rated) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
+        <button className="btn primary" disabled={!canSave} onClick={() => { if (synced) { saveSynced(); return; } const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: idrValue({ ...valued, fxBalance: x.fxBalance }, settings) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
   );

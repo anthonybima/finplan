@@ -6,7 +6,7 @@
  */
 import type { Account, AccountKind, AppData, LoanInfo, Txn } from './types';
 import { today } from './format';
-import { idrValue, isFx, nativeAmount, toIdr } from './fx';
+import { amountIdr, idrValue, isFx, nativeAmount } from './fx';
 import { uid } from './store';
 
 export type Direction = LoanInfo['direction'];
@@ -104,7 +104,7 @@ export function recordPayment(d: AppData, id: string, p: PaymentInput): AppData 
   let txns = d.txns;
   if (p.txn?.account) {
     // generic notes: a counterparty's name must not leak into transactions (they can go to Claude without names)
-    const t: Txn = { id: uid(), date: p.date, amount: isFx(a) ? toIdr(d.settings, a.currency, p.amount) : p.amount, account: p.txn.account, source: 'manual',
+    const t: Txn = { id: uid(), date: p.date, amount: isFx(a) ? amountIdr(a, d.settings, p.amount) : p.amount, account: p.txn.account, source: 'manual',
       ...(dir === 'to' ? { type: 'transfer', category: 'Other', note: p.note?.trim() || 'Loan repayment received' } : { type: 'expense', category: 'Debt Payment', note: p.note?.trim() || 'Loan payment' }) };
     txns = [t, ...d.txns];
   }

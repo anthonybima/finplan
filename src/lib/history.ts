@@ -45,16 +45,16 @@ export function withBalanceHistory(prev: AppData | null | undefined, next: AppDa
     let h = a.history?.length ? a.history : o?.history?.length ? o.history : undefined;
     let out = h;
     if (!a.needsBalance && Number.isFinite(a.balance)) {
-      const cur = pointOf(a, day, src ?? (a.synced ? 'sync' : 'manual'), isFx(a) && next.settings ? knownRate(next.settings, a.currency) : undefined);
+      const cur = pointOf(a, day, src ?? (a.synced ? 'sync' : 'manual'), isFx(a) && next.settings ? knownRate(a, next.settings) : undefined);
       if (!h) {
         // first time we see this account's balance: a changed existing account first keeps its previous reading
         const was = o && !o.needsBalance && Number.isFinite(o.balance) && !sameReading(pointOf(o, ''), pointOf(a, '')) ? pointOf(o, dayOf(o.updatedAt) || day, o.synced ? 'sync' : 'manual') : null;
         out = was ? addPoint([was], cur) : [{ ...cur, d: dayOf(a.updatedAt) || day }];
       } else if (!sameReading(h[h.length - 1], cur)) out = addPoint(h, cur);
       else {
-        // only the live rate moved (average valuation): keep one market-rate reading per month, e.g. for the SPT on 31 Dec
+        // only the rate moved (average valuation): keep one market-rate reading per month, e.g. for the SPT on 31 Dec
         const last = h[h.length - 1];
-        if (cur.r && last.r && cur.r !== last.r) out = last.d === cur.d ? [...h.slice(0, -1), { ...last, r: cur.r }] : addPoint(h.filter((p) => !(p.ro && p.d.slice(0, 7) === day.slice(0, 7))), { ...cur, ro: true });
+        if (cur.r && cur.r !== last.r && (last.r || a.rate)) out = last.d === cur.d ? [...h.slice(0, -1), { ...last, r: cur.r }] : addPoint(h.filter((p) => !(p.ro && p.d.slice(0, 7) === day.slice(0, 7))), { ...cur, ro: true });
       }
     }
     if (out === a.history && a === raw) return raw;

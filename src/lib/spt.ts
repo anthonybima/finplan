@@ -7,7 +7,7 @@ import type { Account, AppData, BalancePoint, SptBukti, SptInput, Taxpayer } fro
 import { ownerOf, accountsOfOwner, mainOwner, ownerList } from './portfolios';
 import { groupOf } from './institutions';
 import { bondInfo } from './bonds';
-import { rateOf, rateInfo, ccyInfo, fmtFx, isFx, fmtRate, liveIdr } from './fx';
+import { rateFor, rateForInfo, rateInfo, ccyInfo, fmtFx, isFx, fmtRate, liveIdr } from './fx';
 import { refOf } from './accountNo';
 import { monthKey, today } from './format';
 import { yearOf } from './wealthYears';
@@ -122,7 +122,7 @@ function syncedCost(d: AppData, id: string): number {
   const hs = positionsOf(d, id);
   return hs.length && hs.every((h) => h.avgPrice > 0) ? Math.round(sum(hs.map((h) => costIDR(h, d.settings.usdIdr)))) : 0;
 }
-const RATE_SOURCE = { live: 'kurs live', manual: 'kurs diisi manual', default: 'kurs perkiraan' } as const;
+const RATE_SOURCE = { live: 'kurs live', manual: 'kurs diisi manual', default: 'kurs perkiraan', account: 'kurs akun (manual)' } as const;
 /**
  * Currency, units and rate behind a row's 31 Dec value. `has` = the value was typed; `point` = the history reading used.
  * Units: the history reading's `fx`, else (no reading) the current `fxBalance`. Rate = the reading's `r` or today's rate
@@ -141,8 +141,8 @@ function fxInfoOf(d: AppData, a: Account, value: number, has: boolean, point?: B
   const currency = a.currency!, units = point ? point.fx : a.fxBalance;
   if (!units) return { currency };
   if (has) return { currency, fxAmount: units, rateYearEnd: value / units, rateSource: 'nilai 31 Des diisi manual' };
-  if (point) return { currency, fxAmount: units, rateYearEnd: point.r || value / units, rateSource: 'riwayat saldo' };
-  return { currency, fxAmount: units, rateYearEnd: rateOf(s, currency), rateSource: RATE_SOURCE[rateInfo(s, currency).src] };
+  if (point) return { currency, fxAmount: units, rateYearEnd: point.r || value / units, rateSource: a.rate && point.r === a.rate ? RATE_SOURCE.account : 'riwayat saldo' };
+  return { currency, fxAmount: units, rateYearEnd: rateFor(a, s), rateSource: RATE_SOURCE[rateForInfo(a, s).src] };
 }
 /** "USD 2.100,00 @ 18.420" (files) or, with `symbol`, "US$ 2.100 @ Rp 18.420" (screen); '' for rupiah rows. */
 export function valasText(x: FxInfo, symbol = false): string {
@@ -185,7 +185,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     else if (point && point.d < `${year}-12-01`) old.push(`${label} (${point.d})`);
     const c = findCode(code, debt) as SptCode;
     const fxAmount = point ? point.fx : a.fxBalance ?? 0;
-    const fx = isFx(a) ? `mata uang ${a.currency}${has || fxAmount == null ? '' : ` ${fmtFx(fxAmount, a.currency)}${point ? '' : ` × kurs Rp ${fmtRate(rateOf(s, a.currency))}`}`}` : '';
+    const fx = isFx(a) ? `mata uang ${a.currency}${has || fxAmount == null ? '' : ` ${fmtFx(fxAmount, a.currency)}${point ? '' : ` × kurs Rp ${fmtRate(rateFor(a, s))}`}`}` : '';
     const note = [`Pemilik: ${ownerOf(a, s)}`, a.kind === 'receivable' && counterpartyOf(a) ? `Debitur: ${counterpartyOf(a)}` : '', fx,
       isFx(a) && a.avgRate ? `kurs rata-rata Rp ${fmtRate(a.avgRate)}` : '',
       basis === 'saatIni' ? 'saldo saat ini (bukan per 31 Des)' : point ? `saldo riwayat ${point.d}` : ''].filter(Boolean).join('; ');

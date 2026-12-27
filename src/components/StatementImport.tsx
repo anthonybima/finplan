@@ -11,7 +11,7 @@ import { askVision, availableEngines, type Engines } from '../lib/smartScan';
 import { groupOf } from '../lib/institutions';
 import { refOf } from '../lib/accountNo';
 import { cleanAccountName } from '../lib/dataImport';
-import { fmtFx, toIdr } from '../lib/fx';
+import { fmtFx, amountIdr } from '../lib/fx';
 import { money, today } from '../lib/format';
 import { uid, type Update } from '../lib/store';
 import { syncAccounts } from '../lib/holdings';
@@ -210,7 +210,7 @@ function Review({ i, data, patch, setAccount, readAI, canAI }: { i: Item; data: 
                 {Object.entries(ACC_KINDS).map(([v, o]) => <option key={v} value={v}>{o.label}</option>)}</select>
                 {a.tenorMonths != null && <div className="small muted">{fmtTenor(a.tenorMonths)}{a.autoRenew ? ' · auto-renew' : ''}</div>}</td>
               <td>{a.currency}</td>
-              <td className="r" style={{ whiteSpace: 'nowrap' }}>{fx ? fmtFx(a.balance, a.currency) : money(a.balance)}{fx && <div className="small muted">{money(toIdr(data.settings, a.currency, a.balance))}</div>}</td>
+              <td className="r" style={{ whiteSpace: 'nowrap' }}>{fx ? fmtFx(a.balance, a.currency) : money(a.balance)}{fx && <div className="small muted">{money(amountIdr({ currency: a.currency, rate: ex?.currency === a.currency ? ex.rate : undefined }, data.settings, a.balance))}</div>}</td>
               <td className="r">{a.rate != null ? `${a.rate}%` : ''}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{a.maturity || ''}</td>
               <td><input className="input" style={{ padding: '3px 6px', minWidth: 90 }} aria-label="Bank / group" value={x.group} onChange={(e) => setAcct(k, { group: e.target.value })} /></td>

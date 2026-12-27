@@ -9,7 +9,7 @@ import { PortfolioReview, NumIn } from './SmartScan';
 import { availableEngines, askVision, runScan, scanPrompt, normaliseAI, type Engines, type ScanResult } from '../lib/smartScan';
 import { knownGroups } from '../lib/institutions';
 import { cleanNo, refOf } from '../lib/accountNo';
-import { CURRENCIES, toIdr } from '../lib/fx';
+import { CURRENCIES, amountIdr } from '../lib/fx';
 import {
   accountsPrompt, accountsSheet, aiToAccounts, applyAccounts, detectKind, gridToAccounts, gridToPortfolio, guessAccountMap, guessPortfolioMap,
   isExampleAccount, isExamplePosition, jsonToTables, portfolioSheet, readGrids, sourceFromGrid, textToGrids, toCSV, workbook, type AccountMap, type AccountRow, type Grid, type PortfolioMap, type TableKind,
@@ -133,7 +133,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
   };
 
   const manual = data.accounts.filter((a) => !a.synced);
-  const sumIDR = useMemo(() => acct.filter((a) => a.include).reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * toIdr(data.settings, a.currency, a.balance), 0), [acct, data.settings.usdIdr]);
+  const sumIDR = useMemo(() => acct.filter((a) => a.include).reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * amountIdr({ currency: a.currency, rate: a.ownRate ?? data.accounts.find((x) => x.id === a.match && x.currency === a.currency)?.rate }, data.settings, a.balance), 0), [acct, data.accounts, data.settings.usdIdr]);
   const setRow = (k: string, p: Partial<AccountRow>) => setAcct((rs) => rs.map((r) => (r.key === k ? { ...r, ...p } : r)));
   const acctTables = (tables || []).filter((t) => t.kind === 'accounts');
 
