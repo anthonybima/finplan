@@ -55,3 +55,10 @@ export const findCode = (code: string | undefined, isDebt: boolean) => codesFor(
 export const codeLabel = (c: SptCode) => `${c.code} · ${c.label}`;
 
 export const CODE_NOTE = 'Kode harta selain 102/403/502 dan utang 101 perlu dicek di dropdown Coretax.';
+
+/** "Lapor di SPT": every account is reported unless switched off; only `false` is stored. */
+export const inSpt = (a: { sptInclude?: boolean }) => a.sptInclude !== false;
+export function withSptInclude<A extends { sptInclude?: boolean }>(a: A, include: boolean): A {
+  const { sptInclude: _s, ...rest } = a;
+  return (include ? rest : { ...rest, sptInclude: false }) as A;
+}

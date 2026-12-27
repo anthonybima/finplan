@@ -12,6 +12,7 @@ import { fmtTenor, parseTenor } from '../lib/tenor';
 import { CURRENCIES, idrValue } from '../lib/fx';
 import { withFxCost } from '../lib/fxCost';
 import { toast } from './ui';
+import { inSpt, withSptInclude } from '../lib/sptCodes';
 import { MAIN, ownerList, portfolioList, portfolioOf } from '../lib/portfolios';
 
 const KINDS: [AccountKind, string][] = [['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['investment', 'Investment'], ['asset', 'Asset'], ['debt', 'Debt'], ['receivable', 'Loan given']];
@@ -19,12 +20,12 @@ const CLASSES = INVESTABLE;
 const short = (c: AssetClass) => ASSUMPTIONS[c].label.split(' (')[0].split(' / ')[0];
 
 /** One editable row. `orig` is the saved account (undefined for a new row). */
-interface Row { key: string; orig?: Account; name: string; group: string; owner: string; portfolio: string; accountNo: string; kind: AccountKind; assetClass?: AssetClass; balance: string; rate: string; tenor: string; currency: string; avg: string; payment: string; opened: string; del: boolean }
+interface Row { key: string; orig?: Account; name: string; group: string; owner: string; portfolio: string; accountNo: string; kind: AccountKind; assetClass?: AssetClass; balance: string; rate: string; tenor: string; currency: string; avg: string; payment: string; opened: string; spt: boolean; del: boolean }
 type Col = 'avg' | 'name' | 'group' | 'owner' | 'accountNo' | 'balance' | 'rate' | 'tenor' | 'payment' | 'opened';
 
 const toRow = (a: Account): Row => ({
   key: a.id, orig: a, name: a.name, owner: a.owner ?? '', portfolio: portfolioOf(a), group: groupOf(a) === 'Other' && !a.group ? '' : a.group || groupOf(a), accountNo: a.accountNo ? fmtNo(a.accountNo) : '', kind: a.kind, assetClass: a.assetClass,
-  balance: a.needsBalance && !a.balance ? '' : String(a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance), currency: a.currency || 'IDR', avg: a.avgRate ? String(Math.round(a.avgRate * 100) / 100) : '', rate: a.interestRate != null ? String(a.interestRate) : '', tenor: a.tenorMonths ? fmtTenor(a.tenorMonths) : '', payment: a.monthlyPayment != null ? String(a.monthlyPayment) : '', opened: a.opened ?? '', del: false,
+  balance: a.needsBalance && !a.balance ? '' : String(a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance), currency: a.currency || 'IDR', avg: a.avgRate ? String(Math.round(a.avgRate * 100) / 100) : '', rate: a.interestRate != null ? String(a.interestRate) : '', tenor: a.tenorMonths ? fmtTenor(a.tenorMonths) : '', payment: a.monthlyPayment != null ? String(a.monthlyPayment) : '', opened: a.opened ?? '', spt: inSpt(a), del: false,
 });
 /** "15.250.000", "15,250,000", "15250000", "15.2jt", "250rb" → number; '' → null */
 export function parseAmount(s: string): number | null {
@@ -65,7 +66,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
     if (!r.orig) return !!r.name.trim();
     if (r.del) return true;
     const o = toRow(r.orig);
-    return (['name', 'group', 'owner', 'portfolio', 'kind', 'assetClass', 'currency', 'avg', 'balance', 'rate', 'tenor', 'payment', 'opened'] as const).some((k) => (r[k] ?? '') !== (o[k] ?? '')) || cleanNo(r.accountNo) !== cleanNo(o.accountNo);
+    return (['name', 'group', 'owner', 'portfolio', 'kind', 'assetClass', 'currency', 'avg', 'balance', 'rate', 'tenor', 'payment', 'opened', 'spt'] as const).some((k) => (r[k] ?? '') !== (o[k] ?? '')) || cleanNo(r.accountNo) !== cleanNo(o.accountNo);
   };
   const nChanged = rows.filter(changed).length;
   const problems = rows.filter((r) => !r.del && (r.orig || r.name.trim())).flatMap((r) => {
@@ -99,7 +100,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
   const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const applyBulk = (p: (r: Row) => Partial<Row>, what: string) => { setRows((rs) => rs.map((r) => (sel.has(r.key) ? { ...r, ...p(r) } : r))); toast(`${what}: ${sel.size} row${sel.size === 1 ? '' : 's'} (not saved yet)`); };
 
-  const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', owner: '', portfolio: defaultPortfolio, accountNo: '', kind: 'bank', balance: '', currency: 'IDR', avg: '', rate: '', tenor: '', payment: '', opened: '', del: false }, ...rs]); setQ(''); };
+  const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', owner: '', portfolio: defaultPortfolio, accountNo: '', kind: 'bank', balance: '', currency: 'IDR', avg: '', rate: '', tenor: '', payment: '', opened: '', spt: true, del: false }, ...rs]); setQ(''); };
   const close = () => { if (nChanged && !confirm(`Discard ${nChanged} unsaved change${nChanged === 1 ? '' : 's'}?`)) return; onClose(); };
 
   const save = () => {
@@ -123,7 +124,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
       a.interestRate = rate ?? undefined; a.tenorMonths = parseTenor(r.tenor); a.monthlyPayment = pay ?? undefined; a.opened = normYear(r.opened);
       if (bal != null && balChanged) delete a.needsBalance; else if (r.orig?.needsBalance && bal == null) a.needsBalance = true;
       for (const k of Object.keys(a) as (keyof Account)[]) if (a[k] === undefined) delete a[k];
-      return syncLoan(a);
+      return syncLoan(withSptInclude(a, r.spt));
     };
     update((d) => {
       const accounts: Account[] = [];
@@ -184,6 +185,8 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
             <button className="btn sm" disabled={!!bulk.tenor.trim() && !parseTenor(bulk.tenor)} onClick={() => applyBulk(() => ({ tenor: bulk.tenor.trim() ? fmtTenor(parseTenor(bulk.tenor)) : '' }), bulk.tenor.trim() ? `Duration ${fmtTenor(parseTenor(bulk.tenor))}` : 'Duration cleared')}>Set duration</button></span>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" placeholder="Balance" inputMode="decimal" value={bulk.balance} onChange={(e) => setBulk({ ...bulk, balance: e.target.value })} style={{ width: 110, textAlign: 'right' }} />
             <button className="btn sm" disabled={parseAmount(bulk.balance) == null} onClick={() => applyBulk(() => ({ balance: String(parseAmount(bulk.balance)) }), `Balance set to ${money(parseAmount(bulk.balance) ?? 0)}`)}>Set balance</button></span>
+          <button className="btn sm" onClick={() => applyBulk(() => ({ spt: true }), 'Included in SPT')}>Include in SPT</button>
+          <button className="btn sm" onClick={() => applyBulk(() => ({ spt: false }), 'Excluded from SPT')}>Exclude from SPT</button>
           <button className="btn sm danger" onClick={() => applyBulk(() => ({ del: true }), 'Marked for deletion')}><Trash2 size={14} /> Delete</button>
           <button className="btn sm ghost" onClick={() => applyBulk(() => ({ del: false }), 'Restored')}><RotateCcw size={14} /> Restore</button>
           <button className="btn sm ghost" onClick={() => setSel(new Set())}>Clear selection</button>
@@ -196,7 +199,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
         <table className="table be-table cardify">
           <thead><tr>
             <th><input type="checkbox" checked={allSel} onChange={toggleAll} aria-label="Select all" /></th>
-            <th>Account</th><th>Bank / app</th><th>Owner</th>{pfs.length > 1 && <th>Portfolio</th>}<th>Account no.</th><th>Type</th><th>Class</th><th>Currency</th><th>Avg rate</th><th className="r">Balance</th><th>Interest %</th><th>Duration</th><th>Monthly pay</th><th>Since</th><th></th>
+            <th>Account</th><th>Bank / app</th><th>Owner</th>{pfs.length > 1 && <th>Portfolio</th>}<th>Account no.</th><th>Type</th><th>Class</th><th>Currency</th><th>Avg rate</th><th className="r">Balance</th><th>Interest %</th><th>Duration</th><th>Monthly pay</th><th>Since</th><th>SPT</th><th></th>
           </tr></thead>
           <tbody>
             {visible.map((r) => (
@@ -218,12 +221,13 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
                 <td data-l="Duration">{cell(r, 'tenor', { style: { width: 80 }, placeholder: '—', title: '3, 3 bulan, 12 bln, 1 tahun' })}</td>
                 <td data-l="Monthly pay">{r.kind === 'debt' ? cell(r, 'payment', { style: { width: 110 }, inputMode: 'decimal' }) : <span className="small muted">—</span>}</td>
                 <td data-l="Since">{cell(r, 'opened', { style: { width: 64 }, inputMode: 'numeric', placeholder: 'year' })}</td>
+                <td data-l="SPT"><input type="checkbox" checked={r.spt} onChange={(e) => set(r.key, { spt: e.target.checked })} aria-label={`Lapor di SPT: ${r.name}`} /></td>
                 <td data-l="">{r.del
                   ? <button className="btn sm ghost" title="Restore" aria-label={`Restore ${r.name}`} onClick={() => set(r.key, { del: false })}><RotateCcw size={14} /></button>
                   : <button className="btn sm ghost" title="Delete" aria-label={`Delete ${r.name}`} onClick={() => (r.orig ? set(r.key, { del: true }) : setRows((rs) => rs.filter((x) => x.key !== r.key)))}><Trash2 size={14} /></button>}</td>
               </tr>
             ))}
-            {!visible.length && <tr><td colSpan={16} className="small muted">No accounts match “{q}”.</td></tr>}
+            {!visible.length && <tr><td colSpan={17} className="small muted">No accounts match “{q}”.</td></tr>}
           </tbody>
         </table>
       </div>

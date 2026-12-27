@@ -130,6 +130,7 @@ function RatesCard({ data, update }: { data: ViewProps['data']; update: ViewProp
 }
 import { Table2 } from 'lucide-react';
 import { useSelection } from '../lib/useSelection';
+import { inSpt, withSptInclude } from '../lib/sptCodes';
 import { exportActions, ExportMenu, PickModal, SelBox, SelectionBar, SelHead, SelScope, TableTools, type BarAction } from '../components/SelectionBar';
 import { accountsSpec, currencySpec, holdingsSpec, ratesSpec, yearSpec } from '../lib/tableSpecs';
 import StatementImport from '../components/StatementImport';
@@ -541,6 +542,7 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
         <Field label="Pemilik rekening (owner)"><input className="input" list="acct-owners" autoComplete="off" value={x.owner ?? ''} placeholder="kosong = pemilik utama, mis. Anthony / Pasangan" onChange={(e) => set({ owner: e.target.value || undefined })} />
           <datalist id="acct-owners">{owners.map((o) => <option key={o} value={o} />)}</datalist></Field>
         <Field label="Kode SPT Tahunan"><SptCodeSelect account={x} onChange={(sptCode) => set({ sptCode })} /></Field>
+        <Field label="Lapor di SPT (Report in SPT)"><input type="checkbox" role="switch" aria-label="Lapor di SPT (Report in SPT)" style={{ alignSelf: 'flex-start' }} checked={inSpt(x)} onChange={(e) => setX((y) => withSptInclude(y, e.target.checked))} /></Field>
         {pfs.length > 1 && <Field label="Portfolio"><select className="input" aria-label="Portfolio" value={portfolioOf(x)} onChange={(e) => set({ portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
         <Field label="Account number"><input className="input acct-no" inputMode="text" autoComplete="off" placeholder={x.ref && !x.accountNo ? `ends in ${x.ref.replace(/^···/, '')}: type the full number` : 'e.g. 2582289990'} value={x.accountNo ? fmtNo(x.accountNo) : ''}
           onChange={(e) => { const c = cleanNo(e.target.value); set({ accountNo: c || undefined, ref: c ? refOf(c) : x.accountNo ? undefined : x.ref }); }} />
@@ -607,6 +609,8 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
     { key: 'pf', label: 'Move to portfolio…', onClick: () => setAsk('portfolio') },
     { key: 'owner', label: 'Set owner…', onClick: () => setAsk('owner') },
     { key: 'group', label: 'Set group / bank…', onClick: () => setAsk('group') },
+    { key: 'spt-yes', label: 'Lapor di SPT: Ya', onClick: () => patch((a) => withSptInclude(a, true), 'Lapor di SPT: Ya') },
+    { key: 'spt-no', label: 'Lapor di SPT: Tidak', onClick: () => patch((a) => withSptInclude(a, false), 'Lapor di SPT: Tidak') },
     { key: 'bulk', label: 'Bulk edit', icon: <Table2 size={14} />, onClick: () => onBulk(data.accounts.filter((a) => sel.isSel(a.id) && !a.synced).map((a) => a.id)), disabled: !data.accounts.some((a) => sel.isSel(a.id) && !a.synced), title: 'Synced app accounts cannot be bulk edited' },
     ...exportActions(sel, build),
     { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: del },

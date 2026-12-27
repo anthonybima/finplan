@@ -13,7 +13,7 @@ import { carryCost, emptyPrev, normalisePrev, parsePrevSpt, prevPrompt } from '.
 import { askVision, availableEngines } from '../lib/smartScan';
 import { PdfPasswordError, pdfText } from '../lib/pdfText';
 import { maskNumbers } from '../lib/estatement';
-import { CODE_NOTE, codeLabel, codesFor, findCode } from '../lib/sptCodes';
+import { CODE_NOTE, codeLabel, codesFor, findCode, withSptInclude } from '../lib/sptCodes';
 import { downloadSpt } from '../lib/sptExport';
 
 /** Code picker: "Otomatis" (guessed from the account) or one code from the table. Used here and in the account form. */
@@ -43,6 +43,8 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
 
   const setTp = (p: Partial<Taxpayer>) => update((d) => ({ ...d, settings: { ...d.settings, taxpayer: { ...d.settings.taxpayer, ...p } } }));
   const setAcc = (id: string, p: Partial<Account>) => update((d) => ({ ...d, accounts: d.accounts.map((a) => (a.id === id ? { ...a, ...p } : a)) }));
+  const setSpt = (id: string, include: boolean) => update((d) => ({ ...d, accounts: d.accounts.map((a) => (a.id === id ? withSptInclude(a, include) : a)) }));
+  const lapor = (a: Account, include: boolean, text: string) => <label className="small"><input type="checkbox" checked={include} aria-label={`Lapor di SPT: ${a.name}`} onChange={(e) => setSpt(a.id, e.target.checked)} /> {text}</label>;
   /** the value on 31 Dec for one account (0 / empty = use the current balance again) */
   const setYearEnd = (id: string, v?: number) => update((d) => {
     const all = { ...(d.settings.sptYearEnd || {}) }, yr = { ...(all[String(year)] || {}) };
@@ -77,7 +79,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
     return (
       <tr key={accountId}>
         <td data-l="Kode" style={{ minWidth: 130 }}><SptCodeSelect account={a} onChange={(sptCode) => setAcc(a.id, { sptCode })} /></td>
-        <td data-l="Nama">{nama}<div className="small muted">{kode}</div></td>
+        <td data-l="Nama">{nama}<div className="small muted">{kode}</div>{lapor(a, true, 'Lapor')}</td>
         <td data-l="Pemilik"><input className="input" list="spt-owners" aria-label={`Pemilik ${nama}`} style={{ width: 90 }} placeholder={mainOwner(s)} value={a.owner ?? ''} onChange={(e) => setAcc(a.id, { owner: e.target.value || undefined })} /></td>
         <td data-l="Tahun" style={tabular}>{thn || <span className="pill warn">kosong</span>}</td>
         {cost !== undefined && <td data-l="Nilai perolehan" style={{ minWidth: 120 }}><MoneyInput value={cost} onChange={(n) => setCost(a.id, n, thn)} /></td>}
@@ -144,6 +146,9 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
         </tbody>
       </table></div>
       <div className="small muted mt-xs">Rekening bersaldo nol tidak dimasukkan. Nilai perolehan kas = saldonya; harta lain: isi di tabel atau impor SPT tahun lalu.</div>
+      {r.excluded.length > 0 && <details className="mt-s" data-testid="spt-excluded"><summary className="small"><b>Tidak dilaporkan ({r.excluded.length})</b></summary>
+        {r.excluded.map((a) => <div key={a.id} className="item"><div className="grow">{a.name}<div className="small muted">{a.kind === 'debt' ? 'Utang · ' : ''}{money(a.balance)}</div></div>{lapor(a, false, 'Laporkan')}</div>)}
+      </details>}
 
       {r.final.length > 0 && <>
         <h3 className="mt">L-2 — Penghasilan yang dikenakan PPh final <span className="pill warn">estimasi</span></h3>

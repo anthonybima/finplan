@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { AlertOctagon, AlertTriangle, CheckCircle2, Lightbulb, X } from 'lucide-react';
 import type { Advice } from '../lib/advice';
+import { ccyInfo, parseFxAmount } from '../lib/fx';
 
 export const COLORS = ['#0f766e', '#14b8a6', '#f59e0b', '#6366f1', '#ec4899', '#84cc16', '#0ea5e9', '#f97316', '#a855f7', '#64748b', '#ef4444', '#22c55e', '#eab308', '#06b6d4', '#8b5cf6'];
 
@@ -53,14 +54,20 @@ export function Field({ label, children, full }: { label: string; children: Reac
 }
 
 /** Amount input with thousand separators (type 1500000 → shows 1.500.000). */
-export function MoneyInput({ value, onChange, autoFocus }: { value: number; onChange: (n: number) => void; autoFocus?: boolean }) {
-  const fmt = (n: number) => (n ? new Intl.NumberFormat('id-ID').format(n) : '');
+/** Rupiah amount; with a foreign `currency`: amount in that currency (its symbol and decimals, "2,100.00" or "2.100,50" accepted). */
+export function MoneyInput({ value, onChange, autoFocus, currency, label }: { value: number; onChange: (n: number) => void; autoFocus?: boolean; currency?: string; label?: string }) {
+  const ccy = currency && currency !== 'IDR' ? ccyInfo(currency) || { symbol: currency, dec: 2 } : undefined;
+  const fmt = (n: number, grouped = true) => (n ? new Intl.NumberFormat(ccy ? 'en-US' : 'id-ID', { useGrouping: grouped, ...(ccy ? { minimumFractionDigits: ccy.dec, maximumFractionDigits: ccy.dec } : {}) }).format(n) : '');
+  const parse = (t: string) => (ccy ? Math.round(Math.abs(parseFxAmount(t)) * 10 ** ccy.dec) / 10 ** ccy.dec : Number(t.replace(/[^\d]/g, '') || 0));
   const [txt, setTxt] = useState(fmt(value));
-  useEffect(() => { setTxt(fmt(value)); }, [value]);
-  return (
-    <input className="input" inputMode="decimal" autoFocus={autoFocus} value={txt} placeholder="0"
-      onChange={(e) => { const digits = e.target.value.replace(/[^\d]/g, ''); const n = Number(digits || 0); setTxt(fmt(n)); onChange(n); }} />
+  useEffect(() => { setTxt((t) => (ccy && parse(t) === value ? t : fmt(value))); }, [value, currency]); // eslint-disable-line react-hooks/exhaustive-deps
+  const input = (
+    <input className="input" inputMode="decimal" autoFocus={autoFocus} aria-label={label} value={txt} placeholder={ccy?.dec ? '0.00' : '0'}
+      // foreign amounts are edited without thousands separators, so a half-deleted "2,10" is never read as 2.10
+      onFocus={ccy ? () => setTxt(fmt(value, false)) : undefined} onBlur={ccy ? () => setTxt(fmt(value)) : undefined}
+      onChange={(e) => { const n = parse(e.target.value); setTxt(ccy ? e.target.value : fmt(n)); onChange(n); }} />
   );
+  return ccy ? <div className="row" style={{ gap: 4, alignItems: 'center', flexWrap: 'nowrap' }}><span className="ccy-tag">{ccy.symbol}</span>{input}</div> : input;
 }
 
 export function Seg<T extends string>({ value, options, onChange }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {

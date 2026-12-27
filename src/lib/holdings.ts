@@ -31,7 +31,7 @@ export function tvSymbol(h: Holding) {
 export const connId = (h: Pick<Holding, 'source' | 'assetClass'>) => `conn-${h.source}-${h.assetClass}`;
 
 /** Fields you set on a synced account that survive re-syncs. */
-const KEEP_ON_SYNC = ['group', 'portfolio', 'owner', 'sptCode'] as const;
+const KEEP_ON_SYNC = ['group', 'portfolio', 'owner', 'sptCode', 'sptInclude'] as const;
 
 /**
  * Connected holdings become investment accounts (one per source × asset class),
@@ -40,7 +40,7 @@ const KEEP_ON_SYNC = ['group', 'portfolio', 'owner', 'sptCode'] as const;
 export function syncAccounts(d: AppData): AppData {
   const manual = d.accounts.filter((a) => !a.synced);
   // what you set on a synced account (group, portfolio) survives re-syncs
-  const keep = new Map(d.accounts.filter((a) => a.synced).map((a) => [a.id, Object.fromEntries(KEEP_ON_SYNC.filter((k) => a[k]).map((k) => [k, a[k]]))]));
+  const keep = new Map(d.accounts.filter((a) => a.synced).map((a) => [a.id, Object.fromEntries(KEEP_ON_SYNC.filter((k) => a[k] !== undefined && a[k] !== '').map((k) => [k, a[k]]))]));
   const groups = new Map<string, { source: Source; cls: AssetClass; value: number; opened?: string }>();
   for (const h of d.holdings) {
     if (h.excluded) continue;

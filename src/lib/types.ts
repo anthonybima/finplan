@@ -57,6 +57,7 @@ export interface Account {
   owner?: string;   // account holder, e.g. "Anthony", "Spouse"; missing = the main taxpayer (lib/portfolios.ts ownerOf). Never sent to Claude.
   loan?: LoanInfo; // kind 'debt' / 'receivable' only: who, how much, when, repayments (lib/loans.ts)
   history?: BalancePoint[]; // balance readings over time (≤60, older ones thinned to month-end); never copied by Duplicate, never sent to Claude
+  sptInclude?: boolean; // "Lapor di SPT": undefined = yes; only false is stored (lib/sptCodes.ts)
   sptCode?: string; // SPT Tahunan asset / debt code override (lib/sptCodes.ts); missing = guessed from kind / class / name
 }
 

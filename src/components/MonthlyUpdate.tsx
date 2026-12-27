@@ -1,11 +1,11 @@
 import type { Update } from '../lib/store';
-import { isFx, parseFxAmount } from '../lib/fx';
-import { withFxCost } from '../lib/fxCost';
+import { isFx } from '../lib/fx';
+import { BalanceInputRow, withEntry } from './BalanceInputRow';
 import { fmtNo } from '../lib/accountNo';
 import { useMemo, useState } from 'react';
 import { CalendarClock, Check, RefreshCw, ScanLine, Plus, Upload } from 'lucide-react';
 import type { AppData, AccountKind } from '../lib/types';
-import { Modal, MoneyInput, toast } from './ui';
+import { Modal, toast } from './ui';
 import { fmtDate, money, today, addDays } from '../lib/format';
 import { manualAccounts, monthlyOf, reminderLabel, type ReminderState } from '../lib/reminders';
 import { balances } from '../lib/analytics';
@@ -62,8 +62,7 @@ export function MonthlyUpdateModal({ data, update, onClose, go, onScan, onImport
         if (bal[a.id] === undefined || a.synced) return a;
         if (a.needsBalance && !touched.has(a.id) && !bal[a.id]) return a; // still not entered
         if (focus && !touched.has(a.id) && bal[a.id] === a.balance) return a;
-        const { needsBalance: _n, ...rest } = a;
-        return { ...rest, balance: bal[a.id], ...(isFx(a) && fxv[a.id] !== undefined ? { fxBalance: fxv[a.id] } : {}), updatedAt: t };
+        return withEntry(a, { balance: bal[a.id], fxBalance: fxv[a.id] }, t);
       }),
       settings: focus ? d.settings : { ...d.settings, monthlyUpdate: { ...monthlyOf(d.settings), doneMonth: month, snoozeUntil: undefined } },
     }), 'update');
@@ -79,16 +78,11 @@ export function MonthlyUpdateModal({ data, update, onClose, go, onScan, onImport
         <div key={g.k} className="mu-group">
           <div className="small" style={{ fontWeight: 700, margin: '10px 0 6px' }}>{g.title}</div>
           {g.list.map((a) => (
-            <div key={a.id} className="mu-row">
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}{(a.accountNo || a.ref) && <span className="muted small acct-no"> · {a.accountNo ? fmtNo(a.accountNo) : a.ref}</span>}</div>
-                <div className="small muted">{a.needsBalance && !touched.has(a.id) ? <span className="pill warn">balance not entered</span> : <>Last updated {a.updatedAt ? fmtDate(a.updatedAt) : 'never'}{bal[a.id] !== a.balance ? ` · was ${money(a.balance)}` : ''}</>}</div>
-              </div>
-              <div style={{ width: 190 }}>{isFx(a)
-                ? <><div className="row" style={{ gap: 4, alignItems: 'center' }}><span className="ccy-tag">{a.currency}</span><input className="input" inputMode="decimal" aria-label={`${a.name} in ${a.currency}`} defaultValue={a.fxBalance ?? ''} placeholder="0.00" onChange={(e) => { const v = parseFxAmount(e.target.value); setFxv((f) => ({ ...f, [a.id]: v })); setBal((b) => ({ ...b, [a.id]: withFxCost(a, { ...a, fxBalance: v, needsBalance: undefined }, data.settings).balance })); setTouched((s) => new Set(s).add(a.id)); }} /></div>
-                    <div className="small muted" style={{ textAlign: 'right' }}>≈ {money(bal[a.id] ?? 0)}</div></>
-                : <MoneyInput value={bal[a.id] ?? 0} onChange={(n) => { setBal((b) => ({ ...b, [a.id]: n })); setTouched((s) => new Set(s).add(a.id)); }} />}</div>
-            </div>
+            <BalanceInputRow key={a.id} a={a} settings={data.settings} className="mu-row" value={{ balance: bal[a.id] ?? 0, fxBalance: fxv[a.id] }}
+              onChange={(e) => { setBal((b) => ({ ...b, [a.id]: e.balance })); if (e.fxBalance !== undefined) setFxv((f) => ({ ...f, [a.id]: e.fxBalance! })); setTouched((s) => new Set(s).add(a.id)); }}>
+              <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}{(a.accountNo || a.ref) && <span className="muted small acct-no"> · {a.accountNo ? fmtNo(a.accountNo) : a.ref}</span>}</div>
+              <div className="small muted">{a.needsBalance && !touched.has(a.id) ? <span className="pill warn">balance not entered</span> : <>Last updated {a.updatedAt ? fmtDate(a.updatedAt) : 'never'}{bal[a.id] !== a.balance ? ` · was ${money(a.balance)}` : ''}</>}</div>
+            </BalanceInputRow>
           ))}
         </div>
       ))}

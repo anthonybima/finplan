@@ -58,6 +58,9 @@ export function withFxCost(o: Account | undefined, a: Account, s: Settings): Acc
   return (['balance', 'avgRate', 'avgRateAuto', 'valuation'] as const).some((k) => x[k] !== a[k]) ? x : a;
 }
 
+/** Account `a` with a newly typed amount in its own currency: what saving it will give (average rate and rupiah value). */
+export const withFxAmount = (a: Account, fxBalance: number, s: Settings): Account => withFxCost(a, { ...a, fxBalance, needsBalance: undefined }, s);
+
 /** Per currency (debts negative): units, weighted average rate, live rate, rupiah at average and at live, unrealised gain. */
 export interface FxSummaryRow { code: string; units: number; avgRate: number | null; liveRate: number; atAvg: number; atLive: number; gain: number }
 export function fxSummary(d: AppData): FxSummaryRow[] {

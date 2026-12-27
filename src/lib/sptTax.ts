@@ -7,6 +7,7 @@ import { valueAsOf } from './growth';
 import { accountsOfOwner, mainOwner } from './portfolios';
 import { accountReturn, classOf, DEPOSIT_TAX } from './risk';
 import { bondInfo } from './bonds';
+import { inSpt } from './sptCodes';
 import { monthKey, today } from './format';
 
 /** PMK 101/PMK.010/2016 (kept by UU 7/2021 HPP, Pasal 7 UU PPh): wajib pajak, +kawin, +each tanggungan (max 3), +istri digabung. */
@@ -109,7 +110,7 @@ const INVESTMENT = new Set(['bond', 'stock', 'mutualfund', 'crypto', 'gold', 'pr
  */
 export function projectSpt(d: AppData, year: number, owner = 'all', o: { shock?: number; asOf?: string; input?: TaxInput } = {}): SptProjection {
   const asOf = o.asOf || today(), shock = o.shock || 0, input = o.input || {};
-  const accounts = accountsOfOwner(d, owner);
+  const accounts = accountsOfOwner(d, owner).filter(inSpt);
   const days = Math.max(0, (Date.parse(`${year}-12-31`) - Date.parse(asOf)) / 864e5 || 0), years = days / 365;
   const rows = accounts.filter((a) => a.balance > 0).map((a): ProjectionRow => {
     const debt = a.kind === 'debt', c = classOf(a);
@@ -118,7 +119,7 @@ export function projectSpt(d: AppData, year: number, owner = 'all', o: { shock?:
     return { accountId: a.id, nama: a.name, debt, now: a.balance, projected: Math.round(v) };
   });
   const sum = (debt: boolean) => rows.filter((r) => r.debt === debt).reduce((s, r) => s + r.projected, 0);
-  const all = new Set(d.accounts.map((a) => a.id)), ids = new Set(accounts.map((a) => a.id));
+  const all = new Set(d.accounts.map((a) => a.id)), ids = new Set(accountsOfOwner(d, owner).map((a) => a.id)); // salary counts from every account, reported in SPT or not
   const orphan = owner === 'all' || owner.toLowerCase() === mainOwner(d.settings).toLowerCase();
   const months = new Map<string, number>();
   for (const t of d.txns) if (t.type === 'income' && /^salary$/i.test(t.category) && t.date <= asOf && (ids.has(t.account) || (orphan && !all.has(t.account)))) months.set(monthKey(t.date), (months.get(monthKey(t.date)) || 0) + t.amount);

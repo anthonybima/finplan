@@ -105,6 +105,7 @@ const P = {
   market: /^(market|exchange|bursa|pasar)$/i,
   source: /^(broker|platform|app|aplikasi|sekuritas|source|sumber|exchange)$/i,
   // accounts
+  spt: /^(lapor( di)? spt|report in spt|spt)\??$/i,
   account: /^(account|akun|account name|nama akun|nama rekening|rekening|bank|wallet|e-?wallet|dompet|nama|name|institution|institusi|nama investasi|investasi|nama produk|produk|nama aset|aset|asset)$/i,
   acctNo: /^(nomor rekening|no\.? ?rek(ening)?\.?|no\.? ?rekening|nomor akun|no\.? ?akun|account (no|number)\.?|acc(ount)?\.? ?no\.?|nomor (polis|kontrak|bilyet)|no\.? ?polis|cif|sid)( ?\(.*\))?$/i,
   owner: /^(nama pemilik|pemilik|owner|atas nama|a\/n|account holder|holder|nama nasabah)$/i,
@@ -120,7 +121,7 @@ const P = {
 const find = (headers: string[], re: RegExp, taken: Set<number> = new Set()) => headers.findIndex((h, i) => !taken.has(i) && re.test(h.trim().replace(/\s+/g, ' ')));
 
 export interface PortfolioMap { symbol: number; name: number; qty: number; lot: number; avg: number; price: number; value: number; currency: number; cls: number; market: number; source: number; opened: number }
-export interface AccountMap { name: number; balance: number; kind: number; currency: number; rate: number; payment: number; opened: number; acctNo: number; owner: number; status: number; group: number; tenor: number; avg: number }
+export interface AccountMap { name: number; balance: number; kind: number; currency: number; rate: number; payment: number; opened: number; acctNo: number; owner: number; status: number; group: number; tenor: number; avg: number; spt: number }
 
 export function detectKind(g: Grid): TableKind {
   const h = g.headers;
@@ -150,9 +151,9 @@ export function guessPortfolioMap(h: string[]): PortfolioMap {
 
 export function guessAccountMap(h: string[]): AccountMap {
   const t = new Set<number>(); const f = (re: RegExp) => { const i = find(h, re, t); if (i >= 0) t.add(i); return i; };
-  const avg = f(/(kurs.*rata|rata.*kurs|(avg|average)\.?\s*(fx\s*|exchange\s*)?rate)/i), tenor = f(P.tenor), group = f(P.group), acctNo = f(P.acctNo), owner = f(P.owner), status = f(P.status), opened = f(P.opened), kind = f(P.kind), currency = f(P.currency), rate = f(P.rate), payment = f(P.payment), balance = f(P.balance), name = f(P.account);
-  if (name < 0 && balance < 0 && h.every((x) => /^Column \d+$/.test(x))) return { name: 0, balance: h.length - 1, kind: -1, currency: -1, rate: -1, payment: -1, opened: -1, acctNo: -1, owner: -1, status: -1, group: -1, tenor: -1, avg: -1 };
-  return { name: name >= 0 ? name : 0, balance, kind, currency, rate, payment, opened, acctNo, owner, status, group, tenor, avg };
+  const spt = f(P.spt), avg = f(/(kurs.*rata|rata.*kurs|(avg|average)\.?\s*(fx\s*|exchange\s*)?rate)/i), tenor = f(P.tenor), group = f(P.group), acctNo = f(P.acctNo), owner = f(P.owner), status = f(P.status), opened = f(P.opened), kind = f(P.kind), currency = f(P.currency), rate = f(P.rate), payment = f(P.payment), balance = f(P.balance), name = f(P.account);
+  if (name < 0 && balance < 0 && h.every((x) => /^Column \d+$/.test(x))) return { name: 0, balance: h.length - 1, kind: -1, currency: -1, rate: -1, payment: -1, opened: -1, acctNo: -1, owner: -1, status: -1, group: -1, tenor: -1, avg: -1, spt: -1 };
+  return { name: name >= 0 ? name : 0, balance, kind, currency, rate, payment, opened, acctNo, owner, status, group, tenor, avg, spt };
 }
 
 /* ------------------------------------------------------------------ portfolio rows */
@@ -206,6 +207,7 @@ export interface AccountRow {
   rate?: number; payment?: number; opened?: string;
   avgRate?: number;      // rupiah per unit (kurs rata-rata), foreign currencies only
   match: string; // existing account id, or 'new'
+  spt?: boolean;         // "Lapor SPT" column (Ya / Tidak); blank = leave as it is
   tenor?: number;        // duration in months (deposits, bonds, loans)
   maturity?: string;     // bonds: maturity date (known series)
   accountNo?: string;    // full account number from the file (blank when the file only has the last 4)
@@ -292,7 +294,7 @@ const BROKER_SOURCE: [RegExp, Source][] = [[/stock ?bit/i, 'stockbit'], [/pluang
 export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[] {
   const cell = (r: string[], i: number) => (i >= 0 ? (r[i] ?? '').trim() : '');
   const listMode = m.acctNo >= 0 || m.owner >= 0 || m.status >= 0 || (m.opened >= 0 && m.balance < 0);
-  const skipCols = new Set([m.avg, m.tenor, m.group, m.name, m.acctNo, m.owner, m.status, m.opened, m.rate, m.payment, m.kind, m.currency].filter((i) => i >= 0));
+  const skipCols = new Set([m.spt, m.avg, m.tenor, m.group, m.name, m.acctNo, m.owner, m.status, m.opened, m.rate, m.payment, m.kind, m.currency].filter((i) => i >= 0));
   // main owner = the most common owner name in the file
   const owners = new Map<string, number>(); if (m.owner >= 0) for (const r of g.rows) { const o = cell(r, m.owner).toUpperCase(); if (o) owners.set(o, (owners.get(o) || 0) + 1); }
   const mainOwner = [...owners.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
@@ -324,6 +326,8 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
     if (ccy !== 'IDR') notes.push(`${ccy} account: balance in ${ccy}, counted in rupiah at the ${ccy}/IDR rate.`);
     const avgRate = ccy !== 'IDR' && m.avg >= 0 ? parseNumber(cell(r, m.avg).replace(/rp|\s/gi, '')) ?? undefined : undefined;
     if (avgRate) notes.push(`Average rate Rp ${avgRate.toLocaleString('id-ID')}.`);
+    const sptTxt = cell(r, m.spt).toLowerCase();
+    const spt = /^(ya|yes|y|true)$/.test(sptTxt) ? true : /^(tidak|no|n|false)$/.test(sptTxt) ? false : undefined;
     const bond = bondInfo(original);
     const rateCol = m.rate >= 0 ? parseNumber(cell(r, m.rate).replace('%', '')) ?? undefined : undefined;
     const rateName = original.match(/(?:bunga|rate|interest)\s*([\d]+(?:[.,]\d+)?)\s*%/i) || original.match(/([\d]+(?:[.,]\d+)?)\s*%/);
@@ -336,7 +340,7 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
     if (src && !/\brdn\b/i.test(original) && d.holdings.some((h) => h.source === src)) { include = false; notes.push(`Already tracked in Connections (${src[0].toUpperCase() + src.slice(1)}); importing it would count it twice.`); }
     if (needsBalance) notes.push('No balance in the file: enter it after import.');
     out.push({
-      key: uid(), include, name, original, kind: isDebt ? 'debt' : kind, assetClass: isDebt ? undefined : assetClass,
+      key: uid(), include, name, original, spt, kind: isDebt ? 'debt' : kind, assetClass: isDebt ? undefined : assetClass,
       balance: n == null ? 0 : Math.abs(n), currency: ccy, avgRate, rate, payment: pay, opened: normYear(cell(r, m.opened)),
       ...(isIns ? { insurance: true } : {}), ref, tenor: parseTenor(cell(r, m.tenor)) ?? tenorFromName(original), maturity: bond?.maturity, accountNo: no.length > 4 ? no : undefined, group, owner: holder ? cleanAccountName(holder) : undefined, needsBalance: needsBalance || undefined, notes: notes.length ? notes : undefined, match: matchAccount(name, d.accounts, ref, group), _no: no,
     });
@@ -376,10 +380,11 @@ export function applyAccounts(d: AppData, rows: AccountRow[], portfolio?: string
     if (ex) {
       const { owner: newOwner, ...rest } = extra; // a matched account keeps the owner already set
       Object.assign(ex, { kind: r.kind, ...(r.assetClass ? { assetClass: r.assetClass } : {}), ...rest, ...(newOwner && !ex.owner ? { owner: newOwner } : {}) }, fx ? {} : { currency: undefined, fxBalance: undefined }, unknown ? {} : { balance: bal, updatedAt: t, needsBalance: undefined, ...(fx ? { fxBalance: r.balance } : {}) });
+      if (r.spt === true) delete ex.sptInclude; else if (r.spt === false) ex.sptInclude = false;
       updated++; if (unknown && ex.needsBalance) needBalance.push(ex.id);
     } else {
       const id = uid();
-      accounts.push({ id, ...(portfolio ? { portfolio } : {}), name: r.name, kind: r.kind, balance: unknown ? 0 : bal, updatedAt: unknown ? '' : t, ...(unknown ? { needsBalance: true } : fx ? { fxBalance: r.balance } : {}), ...(r.kind === 'investment' || r.kind === 'asset' ? { assetClass: r.assetClass || (r.kind === 'asset' ? 'property' : 'mutualfund') } : {}), ...extra });
+      accounts.push({ id, ...(portfolio ? { portfolio } : {}), name: r.name, kind: r.kind, balance: unknown ? 0 : bal, updatedAt: unknown ? '' : t, ...(unknown ? { needsBalance: true } : fx ? { fxBalance: r.balance } : {}), ...(r.kind === 'investment' || r.kind === 'asset' ? { assetClass: r.assetClass || (r.kind === 'asset' ? 'property' : 'mutualfund') } : {}), ...extra, ...(r.spt === false ? { sptInclude: false } : {}) });
       added++; if (unknown) needBalance.push(id);
     }
   }
@@ -429,10 +434,10 @@ export function aiToAccounts(raw: any, d: AppData): AccountRow[] {
 
 /* ------------------------------------------------------------------ templates & export */
 
-const ACCOUNT_HEADERS = ['Account', 'Type', 'Balance', 'Currency', 'Interest %', 'Monthly payment', 'Since', 'Account no.', 'Bank / app', 'Duration (months)', 'Avg rate'];
+const ACCOUNT_HEADERS = ['Account', 'Type', 'Balance', 'Currency', 'Interest %', 'Monthly payment', 'Since', 'Account no.', 'Bank / app', 'Duration (months)', 'Avg rate', 'Lapor SPT'];
 const PORT_HEADERS = ['Symbol', 'Name', 'Qty', 'Lot', 'Avg price', 'Price', 'Currency', 'Asset class', 'Broker', 'Since'];
 // Example rows in the blank template. Rows that still match them on import are skipped: they are not the user's data.
-const ACCOUNT_EXAMPLES: (string | number)[][] = [['BCA Tahapan', 'bank', 15000000, 'IDR', '', '', 2016, '', '', '', ''], ['GoPay', 'ewallet', 650000, 'IDR', '', '', 2019, '', '', '', ''], ['Cash wallet', 'cash', 400000, 'IDR', '', '', '', '', '', '', ''], ['Deposito BCA 3 bulan', 'investment', 25000000, 'IDR', 4.25, '', 2023, '', 'BCA', 3, ''], ['Reksa dana pasar uang', 'investment', 12000000, 'IDR', '', '', 2021, '', '', '', ''], ['Car loan', 'debt', 42000000, 'IDR', 6.5, 2100000, 2024, '', '', '', ''], ['Credit card', 'debt', 3200000, 'IDR', 21, '', 2018, '', '', '', '']];
+const ACCOUNT_EXAMPLES: (string | number)[][] = [['BCA Tahapan', 'bank', 15000000, 'IDR', '', '', 2016, '', '', '', '', ''], ['GoPay', 'ewallet', 650000, 'IDR', '', '', 2019, '', '', '', '', ''], ['Cash wallet', 'cash', 400000, 'IDR', '', '', '', '', '', '', '', ''], ['Deposito BCA 3 bulan', 'investment', 25000000, 'IDR', 4.25, '', 2023, '', 'BCA', 3, '', ''], ['Reksa dana pasar uang', 'investment', 12000000, 'IDR', '', '', 2021, '', '', '', '', ''], ['Car loan', 'debt', 42000000, 'IDR', 6.5, 2100000, 2024, '', '', '', '', ''], ['Credit card', 'debt', 3200000, 'IDR', 21, '', 2018, '', '', '', '', '']];
 const PORT_EXAMPLES: (string | number)[][] = [['BBCA', 'Bank Central Asia', '', 10, 8950, 9100, 'IDR', 'stock', 'stockbit', 2020], ['TLKM', 'Telkom Indonesia', '', 25, 3120, 1980, 'IDR', 'stock', 'stockbit', 2022], ['QQQ', 'Invesco QQQ', 3.5, '', 480.2, 656.1, 'USD', 'stock', 'pluang', 2023], ['BTC', 'Bitcoin', 0.0125, '', 61000, 76050, 'USD', 'crypto', 'bitget', 2021]];
 const exKey = (name: unknown, n: unknown) => `${String(name).trim().toLowerCase()}|${Number(n) || 0}`;
 const ACC_EX = new Set(ACCOUNT_EXAMPLES.map((r) => exKey(r[0], r[2])));
@@ -442,7 +447,7 @@ export const isExamplePosition = (symbol: string, avgPrice: number) => PORT_EX.h
 const KIND_OUT: Record<AccountKind, string> = { bank: 'bank', ewallet: 'ewallet', cash: 'cash', investment: 'investment', asset: 'asset', debt: 'debt', receivable: 'receivable' };
 
 export function accountsSheet(d?: AppData): (string | number)[][] {
-  const rows = d ? d.accounts.filter((a) => !a.synced).map((a) => [a.name, KIND_OUT[a.kind], a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance, a.currency || 'IDR', a.interestRate ?? '', a.monthlyPayment ?? '', a.opened ?? '', a.accountNo || (a.ref ?? ''), a.group ?? '', a.tenorMonths ?? '', a.avgRate != null ? Math.round(a.avgRate * 100) / 100 : ''])
+  const rows = d ? d.accounts.filter((a) => !a.synced).map((a) => [a.name, KIND_OUT[a.kind], a.currency && a.currency !== 'IDR' ? a.fxBalance ?? 0 : a.balance, a.currency || 'IDR', a.interestRate ?? '', a.monthlyPayment ?? '', a.opened ?? '', a.accountNo || (a.ref ?? ''), a.group ?? '', a.tenorMonths ?? '', a.avgRate != null ? Math.round(a.avgRate * 100) / 100 : '', a.sptInclude === false ? 'Tidak' : 'Ya'])
     : ACCOUNT_EXAMPLES;
   return [ACCOUNT_HEADERS, ...rows];
 }
@@ -467,6 +472,7 @@ export async function workbook(d?: AppData): Promise<Uint8Array> {
     ['', 'Broker = stockbit, pluang, bitget, bittime, alpaca, tradingview or manual.'],
     ['', 'Numbers can be 15000000, 15.000.000 or 15,000,000.'],
     ['Avg rate', 'Optional, foreign-currency accounts: your average rate in rupiah per unit (kurs rata-rata).'],
+    ['Lapor SPT', 'Optional: Ya / Tidak (Yes / No). Tidak = the account is left out of the SPT draft.'],
     ['Since', 'Year the account was opened or the position first bought (e.g. 2019). Optional; shown in Portfolio → Table and Portfolio by year.'],
   ]);
   XLSX.utils.book_append_sheet(wb, a, 'Accounts'); XLSX.utils.book_append_sheet(wb, p, 'Portfolio'); XLSX.utils.book_append_sheet(wb, help, 'How to');

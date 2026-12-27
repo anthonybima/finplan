@@ -10,7 +10,9 @@ import { balances, budgetStatus, lastNDays } from '../lib/analytics';
 import { generateAdvice } from '../lib/advice';
 import { healthMetrics } from '../lib/risk';
 import { fmtDate, money, pct, today } from '../lib/format';
-import { AdviceList, Card, MoneyInput, Progress, toast } from '../components/ui';
+import { AdviceList, Card, Progress, toast } from '../components/ui';
+import { BalanceInputRow, withEntry, type BalanceEntry } from '../components/BalanceInputRow';
+import { fmtFx, isFx } from '../lib/fx';
 import { ImportModal, TxnModal } from './Transactions';
 import SmartScan from '../components/SmartScan';
 import { portfolioBreakdown } from '../lib/growth';
@@ -21,7 +23,7 @@ const STEPS = ['Update balances', 'Add transactions', 'Review budgets', 'Summary
 export default function Weekly({ data, update, go, openImport }: ViewProps) {
   const [reveal] = useRevealNumbers(); // same Show/Hide numbers choice as Portfolio
   const [step, setStep] = useState(0);
-  const [bal, setBal] = useState<Record<string, number>>(() => Object.fromEntries(data.accounts.map((a) => [a.id, a.balance])));
+  const [typed, setTyped] = useState<Record<string, BalanceEntry>>({}); // only rows you edit, so a scan or import on this screen is never overwritten
   const [importing, setImporting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -30,7 +32,10 @@ export default function Weekly({ data, update, go, openImport }: ViewProps) {
   const weekTxns = data.txns.filter((t) => t.date >= week.from).sort((a, b) => b.date.localeCompare(a.date));
 
   const saveBalances = () => {
-    update((d) => ({ ...d, accounts: d.accounts.map((a) => (bal[a.id] !== undefined && bal[a.id] !== a.balance ? { ...a, balance: bal[a.id], updatedAt: today() } : a)) }), 'update');
+    update((d) => ({ ...d, accounts: d.accounts.map((a) => {
+      const e = typed[a.id];
+      return e && (isFx(a) ? e.fxBalance !== a.fxBalance : e.balance !== a.balance) ? withEntry(a, e, today()) : a;
+    }) }), 'update');
     setStep(1);
   };
   const finish = () => {
@@ -62,10 +67,9 @@ export default function Weekly({ data, update, go, openImport }: ViewProps) {
       {step === 0 && (
         <Card title="1 · Update each balance from your banking & investment apps" action={<div className="row"><button className="btn sm" onClick={() => openImport?.('auto')}><Upload size={14} /> Import data</button><button className="btn sm" onClick={() => setScanning(true)}><ScanLine size={14} /> Smart scan portfolio</button>{data.holdings.length || Object.keys(data.settings.connections).length ? <button className="btn sm" onClick={() => go('connections')}>Sync connected apps →</button> : null}</div>}>
           {data.accounts.length ? data.accounts.filter((a) => !a.synced).map((a: Account) => (
-            <div key={a.id} className="item">
-              <div className="grow"><div className="title">{a.name}</div><div className="small muted">{KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''} · was {money(a.balance)} on {fmtDate(a.updatedAt)}</div></div>
-              <div style={{ width: 180 }}><MoneyInput value={bal[a.id] ?? 0} onChange={(n) => setBal({ ...bal, [a.id]: n })} /></div>
-            </div>
+            <BalanceInputRow key={a.id} a={a} settings={data.settings} className="item" value={typed[a.id] ?? a} onChange={(e) => setTyped((t) => ({ ...t, [a.id]: e }))}>
+              <div className="title">{a.name}</div><div className="small muted">{KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''} · was {isFx(a) ? `${fmtFx(a.fxBalance ?? 0, a.currency)} (${money(a.balance, true)})` : money(a.balance)} on {fmtDate(a.updatedAt)}</div>
+            </BalanceInputRow>
           )) : <div className="empty">No accounts yet. <a href="#" onClick={(e) => { e.preventDefault(); go('wealth'); }}>Add accounts</a> first.</div>}
           <div className="row between mt"><span className="small muted">Open each app (m-banking, e-wallet, broker, fund app) and copy the current value.</span>
             <button className="btn primary" onClick={saveBalances}>Save & continue</button></div>

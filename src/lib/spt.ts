@@ -12,7 +12,7 @@ import { refOf } from './accountNo';
 import { monthKey, today } from './format';
 import { yearOf } from './wealthYears';
 import { connId, costIDR } from './holdings';
-import { findCode, GROUP_LABEL, type SptCode } from './sptCodes';
+import { findCode, GROUP_LABEL, inSpt, type SptCode } from './sptCodes';
 import { counterpartyOf, isPersonName } from './loans';
 import { computeSpt, finalInterest, ptkpLabel, type FinalRow, type TaxResult } from './sptTax';
 import { maskRefs, matchPrev, type MatchTarget } from './sptPrev';
@@ -44,6 +44,7 @@ export interface Tanggungan { nama: string; nik: string; hubungan: string; peker
 export interface Penghasilan { rows: { keterangan: string; jumlah: number }[]; total: number }
 export interface SptResult {
   year: number; owner: string; taxpayer: Taxpayer;
+  excluded: Account[];        // "Lapor di SPT" switched off: in no row, total or tax figure
   harta: HartaRow[]; utang: UtangRow[]; tanggungan: Tanggungan[]; penghasilan: Penghasilan;
   totals: { harta: number; perolehan: number; utang: number; hartaBersih: number; penghasilan: number };
   tax: TaxResult | null;       // null = family summary of several owners (each files their own SPT)
@@ -122,7 +123,7 @@ function costFor(d: AppData, year: number, id: string) {
 export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   const s = d.settings, main = mainOwner(s), warnings: string[] = [];
   const isMain = owner === 'all' || owner.trim().toLowerCase() === main.toLowerCase();
-  const accounts = accountsOfOwner(d, owner);
+  const owned = accountsOfOwner(d, owner), accounts = owned.filter(inSpt), excluded = owned.filter((a) => !inSpt(a));
   const typed = s.sptYearEnd?.[String(year)] || {};
   const key = sptKey(s, year, owner), input = s.sptInputs?.[key] || {};
   const harta: HartaRow[] = [], utang: UtangRow[] = [], targets: MatchTarget[] = [];
@@ -171,6 +172,10 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   let compare: Compare | null = null, undecided = 0;
   if (prev) {
     const match = matchPrev(prev, targets), rows: CompareRow[] = [], used = new Set([...match.values()].map((p) => p.key));
+    // last year's rows of accounts you no longer report are dropped too (not offered to be kept as "missing")
+    const left = (xs: typeof prev.harta) => xs.filter((p) => !used.has(p.key));
+    const off = excluded.map((a) => { const { code, debt } = sptCodeOf(a); return { id: a.id, kode: code, nama: labelOf(a), ref: a.ref || refOf(a.accountNo), currency: a.currency, debt }; });
+    for (const p of matchPrev({ ...prev, harta: left(prev.harta), utang: left(prev.utang) }, off).values()) used.add(p.key);
     const now = new Map<string, number>([...harta.map((h) => [h.accountId, h.nilaiSaatIni] as const), ...utang.map((u) => [u.accountId, u.saldo] as const)]);
     for (const t of targets) { const p = match.get(t.id); rows.push({ key: p?.key || t.id, kode: t.kode, nama: t.nama, prev: p ? p.nilai || p.perolehan : 0, now: now.get(t.id) || 0, status: p ? 'cocok' : 'baru', accountId: t.id, debt: t.debt }); }
     for (const p of [...prev.harta, ...prev.utang]) {
@@ -200,7 +205,8 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   tp.status = status;
 
   // salary income of the year on these accounts (transactions without a known account belong to the main taxpayer)
-  const ids = new Set(accounts.map((a) => a.id)), known = new Set(d.accounts.map((a) => a.id)), perBulan = new Map<string, number>();
+  // income is taxable whichever account it lands in, so accounts switched off "Lapor di SPT" still count here
+  const ids = new Set(owned.map((a) => a.id)), known = new Set(d.accounts.map((a) => a.id)), perBulan = new Map<string, number>();
   for (const t of d.txns) if (t.type === 'income' && /^salary$/i.test(t.category) && t.date.startsWith(String(year)) && (ids.has(t.account) || (isMain && !known.has(t.account)))) perBulan.set(monthKey(t.date), (perBulan.get(monthKey(t.date)) || 0) + t.amount);
   const salary = sum([...perBulan.values()]);
 
@@ -245,7 +251,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   if (noYear.length) warnings.push(`${noYear.length} baris tanpa tahun perolehan: ${names(noYear)}.`);
   if (guessed.length) warnings.push(`${guessed.length} harta jenisnya tidak dikenali (diberi kode 409, harta bergerak lainnya): ${names(guessed)}. Pilih kode yang sesuai.`);
   if (undecided) warnings.push(`${undecided} baris SPT ${year - 1} belum ada di FinPlan dan belum diputuskan (simpan atau dilepas): belum dihitung.`);
-  return { year, owner, taxpayer: tp, harta, utang, tanggungan, penghasilan, totals, tax, input, bukti, final, family, compare, warnings };
+  return { year, owner, taxpayer: tp, excluded, harta, utang, tanggungan, penghasilan, totals, tax, input, bukti, final, family, compare, warnings };
 }
 
 /** SPT_OP_2025_Anthony.xlsx / .pdf */
