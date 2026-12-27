@@ -1,3 +1,5 @@
+import { AcctNo, useRevealNumbers } from '../components/AcctNo';
+import { showNo } from '../lib/accountNo';
 import { PageHeader } from '../components/layout';
 import { Table } from '../components/layout';
 import { useMemo, useState } from 'react';
@@ -17,6 +19,7 @@ import { KIND_LABEL } from './Wealth';
 const STEPS = ['Update balances', 'Add transactions', 'Review budgets', 'Summary'];
 
 export default function Weekly({ data, update, go, openImport }: ViewProps) {
+  const [reveal] = useRevealNumbers(); // same Show/Hide numbers choice as Portfolio
   const [step, setStep] = useState(0);
   const [bal, setBal] = useState<Record<string, number>>(() => Object.fromEntries(data.accounts.map((a) => [a.id, a.balance])));
   const [importing, setImporting] = useState(false);
@@ -60,7 +63,7 @@ export default function Weekly({ data, update, go, openImport }: ViewProps) {
         <Card title="1 · Update each balance from your banking & investment apps" action={<div className="row"><button className="btn sm" onClick={() => openImport?.('auto')}><Upload size={14} /> Import data</button><button className="btn sm" onClick={() => setScanning(true)}><ScanLine size={14} /> Smart scan portfolio</button>{data.holdings.length || Object.keys(data.settings.connections).length ? <button className="btn sm" onClick={() => go('connections')}>Sync connected apps →</button> : null}</div>}>
           {data.accounts.length ? data.accounts.filter((a) => !a.synced).map((a: Account) => (
             <div key={a.id} className="item">
-              <div className="grow"><div className="title">{a.name}</div><div className="small muted">{KIND_LABEL[a.kind]} · was {money(a.balance)} on {fmtDate(a.updatedAt)}</div></div>
+              <div className="grow"><div className="title">{a.name}</div><div className="small muted">{KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''} · was {money(a.balance)} on {fmtDate(a.updatedAt)}</div></div>
               <div style={{ width: 180 }}><MoneyInput value={bal[a.id] ?? 0} onChange={(n) => setBal({ ...bal, [a.id]: n })} /></div>
             </div>
           )) : <div className="empty">No accounts yet. <a href="#" onClick={(e) => { e.preventDefault(); go('wealth'); }}>Add accounts</a> first.</div>}

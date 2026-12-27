@@ -1,3 +1,4 @@
+import { AcctNo, useRevealNumbers } from '../components/AcctNo';
 import { CountUp, Empty, PageHeader, ScrollRow, Table, useSwipe } from '../components/layout';
 import { setCrumb } from '../lib/layout';
 import { AllocationCard } from '../components/Allocation';
@@ -289,13 +290,6 @@ export function groupByCurrency(accts: Account[]) {
 }
 const KIND_ORDER: AccountKind[] = ['bank', 'ewallet', 'cash', 'investment', 'asset', 'receivable', 'debt'];
 const NoBal = () => <span className="pill warn">balance not entered</span>;
-/** Account number: masked (···9990) or, when revealed, the full number; click to copy. */
-function AcctNo({ a, reveal }: { a: Account; reveal: boolean }) {
-  const t = showNo(a, reveal); if (!t) return null;
-  if (!reveal || !a.accountNo) return <span className="acct-no" title="Account number (Show numbers to see it)">{t}</span>;
-  return <button className="acct-no btnlike" title="Copy account number" onClick={(e) => { e.stopPropagation(); navigator.clipboard?.writeText(cleanNo(a.accountNo!)).then(() => toast('Account number copied')).catch(() => {}); }}>{t}</button>;
-}
-
 export { KIND_LABEL };
 const KIND_ICON = { bank: Landmark, ewallet: Smartphone, cash: Banknote, investment: TrendingUp, asset: Home, receivable: HandCoins, debt: CreditCard };
 
@@ -323,8 +317,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const cards = useMemo(() => (by === 'currency' ? groupByCurrency(data.accounts) : banks), [by, banks, data.accounts]);
   const [groupEdit, setGroupEdit] = useState<string | null>(null);
   // account numbers are shown in full (the app is protected at sign-in); "Hide numbers" masks them, e.g. when sharing your screen
-  const [reveal, setRevealS] = useState(() => { try { return localStorage.getItem('finplan.hideNumbers') !== '1'; } catch { return true; } });
-  const setReveal = (f: (v: boolean) => boolean) => setRevealS((v) => { const n = f(v); try { localStorage.setItem('finplan.hideNumbers', n ? '0' : '1'); } catch { /* */ } return n; });
+  const [reveal, setReveal] = useRevealNumbers();
   const [bulkEdit, setBulkEdit] = useState(false);
   const [bulkIds, setBulkIds] = useState<string[]>(); // Bulk edit opened from the table selection: only those accounts
   const open = (a: Account) => (a.synced ? go('connections') : setEdit(a));
