@@ -31,7 +31,7 @@ export function tvSymbol(h: Holding) {
 export const connId = (h: Pick<Holding, 'source' | 'assetClass'>) => `conn-${h.source}-${h.assetClass}`;
 
 /** Fields you set on a synced account that survive re-syncs. */
-const KEEP_ON_SYNC = ['group', 'portfolio', 'owner', 'sptCode', 'sptInclude'] as const;
+export const KEEP_ON_SYNC = ['group', 'portfolio', 'owner', 'sptCode', 'sptInclude', 'accountNo', 'ref', 'opened', 'openedSet'] as const;
 
 /**
  * Connected holdings become investment accounts (one per source × asset class),
@@ -40,7 +40,7 @@ const KEEP_ON_SYNC = ['group', 'portfolio', 'owner', 'sptCode', 'sptInclude'] as
 export function syncAccounts(d: AppData): AppData {
   const manual = d.accounts.filter((a) => !a.synced);
   // what you set on a synced account (group, portfolio) survives re-syncs
-  const keep = new Map(d.accounts.filter((a) => a.synced).map((a) => [a.id, Object.fromEntries(KEEP_ON_SYNC.filter((k) => a[k] !== undefined && a[k] !== '').map((k) => [k, a[k]]))]));
+  const keep = new Map(d.accounts.filter((a) => a.synced).map((a) => [a.id, Object.fromEntries(KEEP_ON_SYNC.filter((k) => a[k] !== undefined && a[k] !== '' && (k !== 'opened' || a.openedSet)).map((k) => [k, a[k]]))]));
   const groups = new Map<string, { source: Source; cls: AssetClass; value: number; opened?: string }>();
   for (const h of d.holdings) {
     if (h.excluded) continue;
@@ -55,6 +55,16 @@ export function syncAccounts(d: AppData): AppData {
     kind: 'investment', assetClass: g.cls, balance: Math.round(g.value), updatedAt: today(), synced: g.source, ...(g.opened ? { opened: g.opened } : {}), ...keep.get(id),
   }));
   return { ...d, accounts: [...manual, ...synced] };
+}
+
+/**
+ * Change fields of a synced account (only those in KEEP_ON_SYNC survive the next sync). A typed year is marked as yours;
+ * clearing it brings back the oldest year of its positions.
+ */
+export function editSynced(d: AppData, id: string, patch: Partial<Account>): AppData {
+  const year = 'opened' in patch;
+  const next = { ...d, accounts: d.accounts.map((a) => (a.id === id ? { ...a, ...patch, ...(year ? { openedSet: patch.opened ? true : undefined } : {}) } : a)) };
+  return year && !patch.opened ? syncAccounts(next) : next;
 }
 
 /** A re-sync / re-import replaces positions; keep the year each one was first bought. */

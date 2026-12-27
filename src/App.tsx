@@ -259,7 +259,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     if (!(a.t === 'do' && (a.what === 'lock' || a.what === 'signOut'))) update((d) => ({ ...d, settings: { ...d.settings, recentSpotlight: pushRecent(d.settings.recentSpotlight, it.id) } }));
     switch (a.t) {
       case 'page': go(a.page); if (a.tab) sendIntent(a.page === 'visualize' ? { t: 'viz', id: a.tab } : { t: 'wealthTab', tab: a.tab }); break;
-      case 'account': if (a.synced) go('connections'); else { go('wealth'); sendIntent({ t: 'account', id: a.id }); } break;
+      case 'account': go('wealth'); sendIntent({ t: 'account', id: a.id }); break;
       case 'loan': go('wealth'); sendIntent({ t: 'loan', id: a.id }); break;
       case 'holding': go('connections'); break;
       case 'goal': go('plan'); break;

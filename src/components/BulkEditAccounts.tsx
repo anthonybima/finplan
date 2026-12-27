@@ -5,6 +5,7 @@ import { syncLoan } from '../lib/loans';
 import { ASSUMPTIONS, INVESTABLE } from '../lib/risk';
 import { money, today } from '../lib/format';
 import { uid } from '../lib/store';
+import { editSynced } from '../lib/holdings';
 import { normYear } from '../lib/wealthYears';
 import { groupOf, knownGroups } from '../lib/institutions';
 import { cleanNo, fmtNo, refOf } from '../lib/accountNo';
@@ -22,6 +23,11 @@ const short = (c: AssetClass) => ASSUMPTIONS[c].label.split(' (')[0].split(' / '
 /** One editable row. `orig` is the saved account (undefined for a new row). */
 interface Row { key: string; orig?: Account; name: string; group: string; owner: string; portfolio: string; accountNo: string; kind: AccountKind; assetClass?: AssetClass; balance: string; rate: string; tenor: string; currency: string; avg: string; payment: string; opened: string; spt: boolean; del: boolean }
 type Col = 'avg' | 'name' | 'group' | 'owner' | 'accountNo' | 'balance' | 'rate' | 'tenor' | 'payment' | 'opened';
+/** What you may change on a synced account: the rest comes from the connection. */
+const SYNCED_EDITABLE: (keyof Row)[] = ['group', 'owner', 'portfolio', 'opened', 'accountNo', 'spt'];
+const locked = (r: Row, k: keyof Row) => !!r.orig?.synced && !SYNCED_EDITABLE.includes(k);
+/** The part of an edit a row accepts. */
+const allowed = (r: Row, p: Partial<Row>) => Object.fromEntries(Object.entries(p).filter(([k]) => !locked(r, k as keyof Row))) as Partial<Row>;
 
 const toRow = (a: Account): Row => ({
   key: a.id, orig: a, name: a.name, owner: a.owner ?? '', portfolio: portfolioOf(a), group: groupOf(a) === 'Other' && !a.group ? '' : a.group || groupOf(a), accountNo: a.accountNo ? fmtNo(a.accountNo) : '', kind: a.kind, assetClass: a.assetClass,
@@ -41,12 +47,11 @@ export function parseAmount(s: string): number | null {
   return isFinite(n) ? Math.round(n * mult * 100) / 100 : null;
 }
 
-/** Spreadsheet-style editor for all manual accounts: edit cells, paste a column from Excel, apply changes to many rows, then save once. */
+/** Spreadsheet-style editor for all accounts (synced ones: only SYNCED_EDITABLE): edit cells, paste a column from Excel, apply changes to many rows, then save once. */
 export default function BulkEditAccounts({ data, update, onClose, defaultPortfolio = MAIN, only }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; defaultPortfolio?: string; only?: string[] }) {
   const pfs = portfolioList(data.settings); // portfolio column / action only when there is more than one
-  const manual = useMemo(() => data.accounts.filter((a) => !a.synced && (!only || only.includes(a.id))).sort((a, z) => groupOf(a).localeCompare(groupOf(z)) || a.name.localeCompare(z.name)), [data.accounts]);
-  const synced = data.accounts.filter((a) => a.synced).length;
-  const [rows, setRows] = useState<Row[]>(() => manual.map(toRow));
+  const listed = useMemo(() => data.accounts.filter((a) => !only || only.includes(a.id)).sort((a, z) => groupOf(a).localeCompare(groupOf(z)) || a.name.localeCompare(z.name)), [data.accounts]);
+  const [rows, setRows] = useState<Row[]>(() => listed.map(toRow));
   const [sel, setSel] = useState<Set<string>>(() => new Set(only ?? [])); // opened from a table selection: those rows start ticked
   const [q, setQ] = useState('');
   const [bulk, setBulk] = useState({ group: '', owner: '', portfolio: defaultPortfolio, kind: '' as '' | AccountKind, opened: '', rate: '', balance: '', tenor: '', currency: '' });
@@ -88,17 +93,17 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
     e.preventDefault();
     const start = visible.findIndex((x) => x.key === r.key);
     const targets = visible.slice(start, start + lines.length);
-    setRows((rs) => rs.map((x) => { const i = targets.findIndex((t) => t.key === x.key); return i < 0 ? x : { ...x, [col]: lines[i].split('\t')[0].trim() }; }));
+    setRows((rs) => rs.map((x) => { const i = targets.findIndex((t) => t.key === x.key); return i < 0 ? x : { ...x, ...allowed(x, { [col]: lines[i].split('\t')[0].trim() }) }; }));
     toast(`Pasted ${targets.length} value${targets.length === 1 ? '' : 's'}${lines.length > targets.length ? ` (${lines.length - targets.length} more than rows)` : ''}`);
   };
   const cell = (r: Row, col: Col, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
-    <input className="input be-in" value={r[col]} onChange={(e) => set(r.key, { [col]: e.target.value } as Partial<Row>)} onPaste={onPaste(r, col)} aria-label={col} {...props} />
+    <input className="input be-in" value={r[col]} onChange={(e) => set(r.key, { [col]: e.target.value } as Partial<Row>)} onPaste={onPaste(r, col)} aria-label={col} disabled={locked(r, col)} {...props} />
   );
 
   const allSel = visible.length > 0 && visible.every((r) => sel.has(r.key));
   const toggleAll = () => setSel((s) => { const n = new Set(s); visible.forEach((r) => (allSel ? n.delete(r.key) : n.add(r.key))); return n; });
   const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-  const applyBulk = (p: (r: Row) => Partial<Row>, what: string) => { setRows((rs) => rs.map((r) => (sel.has(r.key) ? { ...r, ...p(r) } : r))); toast(`${what}: ${sel.size} row${sel.size === 1 ? '' : 's'} (not saved yet)`); };
+  const applyBulk = (p: (r: Row) => Partial<Row>, what: string) => { setRows((rs) => rs.map((r) => (sel.has(r.key) ? { ...r, ...allowed(r, p(r)) } : r))); toast(`${what}: ${sel.size} row${sel.size === 1 ? '' : 's'} (not saved yet)`); };
 
   const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', owner: '', portfolio: defaultPortfolio, accountNo: '', kind: 'bank', balance: '', currency: 'IDR', avg: '', rate: '', tenor: '', payment: '', opened: '', spt: true, del: false }, ...rs]); setQ(''); };
   const close = () => { if (nChanged && !confirm(`Discard ${nChanged} unsaved change${nChanged === 1 ? '' : 's'}?`)) return; onClose(); };
@@ -126,16 +131,30 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
       for (const k of Object.keys(a) as (keyof Account)[]) if (a[k] === undefined) delete a[k];
       return syncLoan(withSptInclude(a, r.spt));
     };
+    /** the synced-account fields this row changed, as account values */
+    const syncedPatch = (r: Row): Partial<Account> => {
+      const o = toRow(r.orig!), p: Partial<Account> = {}, no = cleanNo(r.accountNo);
+      if (r.group !== o.group) p.group = r.group.trim() || undefined;
+      if (r.owner !== o.owner) p.owner = r.owner.trim() || undefined;
+      if (r.portfolio !== o.portfolio) p.portfolio = r.portfolio === MAIN ? undefined : r.portfolio;
+      if (r.opened !== o.opened) p.opened = normYear(r.opened);
+      if (no !== cleanNo(o.accountNo)) Object.assign(p, { accountNo: no.length > 4 ? no : undefined, ref: refOf(no) });
+      if (r.spt !== o.spt) p.sptInclude = r.spt ? undefined : false;
+      return p;
+    };
     update((d) => {
       const accounts: Account[] = [];
       for (const a of d.accounts) {
         const r = byId.get(a.id);
-        if (!r || a.synced) { accounts.push(a); continue; }
+        if (!r) { accounts.push(a); continue; }
+        if (a.synced) { accounts.push(a); if (changed(r)) upd++; continue; }
         if (r.del) { del++; continue; }
         if (changed(r)) { accounts.push(build(r, a)); upd++; } else accounts.push(a);
       }
       for (const r of rows) if (!r.orig && !r.del && r.name.trim()) { accounts.push(build(r, { id: uid() })); add++; }
-      return { ...d, accounts };
+      let next: AppData = { ...d, accounts };
+      for (const a of d.accounts) { const r = byId.get(a.id); if (a.synced && r && changed(r)) next = editSynced(next, a.id, syncedPatch(r)); }
+      return next;
     });
     setTimeout(() => toast(`Saved: ${upd} updated${add ? `, ${add} added` : ''}${del ? `, ${del} deleted` : ''} ✓`), 0);
     onClose();
@@ -151,7 +170,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
     <div className="card mt bulk-edit">
       <div className="row between" style={{ alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <div><h3 style={{ margin: 0 }}>Bulk edit accounts</h3>
-          <div className="small muted">{only ? `Only the ${manual.length} account${manual.length === 1 ? '' : 's'} you selected. ` : ''}Edit any cell, or paste a column from Excel into the first cell to fill down. Tick rows to change many at once. Nothing is saved until <b>Save changes</b>.{synced ? ` ${synced} synced app account${synced === 1 ? '' : 's'} (Connections) not shown.` : ''}</div></div>
+          <div className="small muted">{only ? `Only the ${listed.length} account${listed.length === 1 ? '' : 's'} you selected. ` : ''}Edit any cell, or paste a column from Excel into the first cell to fill down. Tick rows to change many at once. Nothing is saved until <b>Save changes</b>.{listed.some((a) => a.synced) ? ' Synced app accounts: only group, owner, portfolio, account number, since and SPT can change.' : ''}</div></div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn" onClick={close}><X size={15} /> Cancel</button>
           <button className="btn primary" disabled={!nChanged} onClick={save}><Check size={15} /> Save changes{nChanged ? ` (${nChanged})` : ''}</button>
@@ -210,11 +229,11 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
                 <td data-l="Owner">{cell(r, 'owner', { list: 'be-owners', style: { width: 110 }, placeholder: 'main' })}</td>
                 {pfs.length > 1 && <td data-l="Portfolio"><select className="input be-in" aria-label="portfolio" value={r.portfolio} onChange={(e) => set(r.key, { portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></td>}
                 <td data-l="Account no.">{cell(r, 'accountNo', { style: { width: 150 }, className: 'input be-in acct-no', inputMode: 'text', placeholder: r.orig?.ref && !r.orig.accountNo ? `…${r.orig.ref.replace(/^···/, '')}` : '' })}</td>
-                <td data-l="Type"><select className="input be-in" style={{ minWidth: 112 }} value={r.kind} onChange={(e) => setKind(r, e.target.value as AccountKind)}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+                <td data-l="Type"><select className="input be-in" style={{ minWidth: 112 }} disabled={locked(r, 'kind')} value={r.kind} onChange={(e) => setKind(r, e.target.value as AccountKind)}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
                 <td data-l="Class">{r.kind === 'investment' || r.kind === 'asset'
-                  ? <select className="input be-in" style={{ minWidth: 130 }} value={r.assetClass} onChange={(e) => set(r.key, { assetClass: e.target.value as AssetClass })}>{CLASSES.map((c) => <option key={c} value={c}>{short(c)}</option>)}</select>
+                  ? <select className="input be-in" style={{ minWidth: 130 }} disabled={locked(r, 'assetClass')} value={r.assetClass} onChange={(e) => set(r.key, { assetClass: e.target.value as AssetClass })}>{CLASSES.map((c) => <option key={c} value={c}>{short(c)}</option>)}</select>
                   : <span className="small muted">—</span>}</td>
-                <td data-l="Currency"><select className="input be-in" aria-label="currency" value={r.currency} onChange={(e) => set(r.key, { currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select></td>
+                <td data-l="Currency"><select className="input be-in" aria-label="currency" disabled={locked(r, 'currency')} value={r.currency} onChange={(e) => set(r.key, { currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select></td>
                 <td data-l="Avg rate">{r.currency !== 'IDR' ? cell(r, 'avg', { style: { width: 90 }, inputMode: 'decimal', placeholder: 'auto', 'aria-label': `average rate ${r.name}` }) : <span className="small muted">—</span>}</td>
                 <td data-l="Balance">{cell(r, 'balance', { style: { width: 130, textAlign: 'right' }, inputMode: 'decimal', placeholder: r.orig?.needsBalance ? 'not entered' : '0' })}</td>
                 <td data-l="Interest %">{cell(r, 'rate', { style: { width: 64 }, inputMode: 'decimal' })}</td>
@@ -224,7 +243,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
                 <td data-l="SPT"><input type="checkbox" checked={r.spt} onChange={(e) => set(r.key, { spt: e.target.checked })} aria-label={`Lapor di SPT: ${r.name}`} /></td>
                 <td data-l="">{r.del
                   ? <button className="btn sm ghost" title="Restore" aria-label={`Restore ${r.name}`} onClick={() => set(r.key, { del: false })}><RotateCcw size={14} /></button>
-                  : <button className="btn sm ghost" title="Delete" aria-label={`Delete ${r.name}`} onClick={() => (r.orig ? set(r.key, { del: true }) : setRows((rs) => rs.filter((x) => x.key !== r.key)))}><Trash2 size={14} /></button>}</td>
+                  : !locked(r, 'del') && <button className="btn sm ghost" title="Delete" aria-label={`Delete ${r.name}`} onClick={() => (r.orig ? set(r.key, { del: true }) : setRows((rs) => rs.filter((x) => x.key !== r.key)))}><Trash2 size={14} /></button>}</td>
               </tr>
             ))}
             {!visible.length && <tr><td colSpan={17} className="small muted">No accounts match “{q}”.</td></tr>}

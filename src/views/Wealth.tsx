@@ -25,7 +25,7 @@ import { fmtDate, money, today } from '../lib/format';
 import { uid } from '../lib/store';
 import { Card, Field, Modal, MoneyInput, Seg, Stat, toast } from '../components/ui';
 import { ageLabel, normYear, wealthByYear } from '../lib/wealthYears';
-import { costIDR, SOURCE_LABEL, syncAccounts, valueIDR } from '../lib/holdings';
+import { costIDR, editSynced, KEEP_ON_SYNC, SOURCE_LABEL, syncAccounts, valueIDR } from '../lib/holdings';
 import { detectInstitution, groupOf, knownGroups } from '../lib/institutions';
 import { cleanNo, fmtNo, refOf, showNo } from '../lib/accountNo';
 import BulkEditAccounts from '../components/BulkEditAccounts';
@@ -323,7 +323,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const [reveal, setReveal] = useRevealNumbers();
   const [bulkEdit, setBulkEdit] = useState(false);
   const [bulkIds, setBulkIds] = useState<string[]>(); // Bulk edit opened from the table selection: only those accounts
-  const open = (a: Account) => (a.synced ? go('connections') : setEdit(a));
+  const open = (a: Account) => setEdit(a);
   const newLoan = (d: Direction) => setEdit({ draft: loanDraft(d, cur === 'all' ? undefined : cur === MAIN ? undefined : cur), preset: true });
   // from the spotlight search: open an account / the loan form, or show a tab (a view that hides the account first shows everything)
   useIntent(['account', 'newAccount', 'loan', 'wealthDo', 'wealthTab'], (i) => {
@@ -336,7 +336,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
     pick('all'); setOwnerPick('all');
     if (i.t === 'account') open(a);
   });
-  const setAccountYear = (id: string, y?: string) => update((d) => ({ ...d, accounts: d.accounts.map((a) => (a.id === id ? { ...a, opened: y } : a)) }));
+  const setAccountYear = (id: string, y?: string) => update((d) => (d.accounts.find((a) => a.id === id)?.synced ? editSynced(d, id, { opened: y }) : { ...d, accounts: d.accounts.map((a) => (a.id === id ? { ...a, opened: y } : a)) }));
   const setHoldingYear = (id: string, y?: string) => update((d) => syncAccounts({ ...d, holdings: d.holdings.map((h) => (h.id === id ? { ...h, opened: y } : h)) }));
   return (
     <>
@@ -405,7 +405,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
           return (
             <Card key={k} title={KIND_LABEL[k]} action={<b>{money(list.reduce((s, a) => s + a.balance, 0))}</b>}>
               {list.map((a) => (
-                <div key={a.id} className="item" style={{ cursor: 'pointer' }} onClick={() => (a.synced ? go('connections') : setEdit(a))}>
+                <div key={a.id} className="item" style={{ cursor: 'pointer' }} onClick={() => open(a)}>
                   <div className="ico"><I size={18} /></div>
                   <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
                     <div className="small muted">
@@ -428,7 +428,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
       {groupEdit !== null && <GroupsModal data={full} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
-      {edit && <AccountModal key={edit === 'new' ? 'new' : 'draft' in edit ? edit.draft.id : edit.id} settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' || 'draft' in edit ? undefined : edit} draft={edit !== 'new' && 'draft' in edit ? edit.draft : undefined} preset={edit !== 'new' && 'draft' in edit && !!edit.preset} onDuplicate={(draft) => setEdit({ draft })} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
+      {edit && <AccountModal key={edit === 'new' ? 'new' : 'draft' in edit ? edit.draft.id : edit.id} settings={data.settings} pfs={pfs} defaultPortfolio={cur === 'all' ? MAIN : cur} a={edit === 'new' || 'draft' in edit ? undefined : edit} draft={edit !== 'new' && 'draft' in edit ? edit.draft : undefined} preset={edit !== 'new' && 'draft' in edit && !!edit.preset} onDuplicate={(draft) => setEdit({ draft })} onConnections={() => go('connections')} onClose={() => setEdit(null)} update={update} groups={knownGroups([...banks.map((g) => g.name).filter((n) => n !== 'Other')])} owners={owners} />}
     </>
   );
 }
@@ -491,7 +491,7 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
   );
 }
 
-function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; preset?: boolean; onDuplicate?: (copy: Account) => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
+function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; preset?: boolean; onDuplicate?: (copy: Account) => void; onConnections: () => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
   const [x, setX] = useState<Account>(a ?? draft ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
   const [balTouched, setBalTouched] = useState(false);
@@ -502,22 +502,30 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
   const setCounterparty = (cp: string) => setX((y) => { const auto = loanName(directionOf(y), y.loan?.counterparty ?? ''); return { ...y, ...(!y.name || y.name === auto ? { name: loanName(directionOf(y), cp) } : {}), loan: { direction: directionOf(y), ...y.loan, counterparty: cp } }; });
   const setPrincipal = (principal: number) => setX((y) => ({ ...y, ...(!a && !balTouched ? (isFx(y) ? { fxBalance: principal } : { balance: principal }) : {}), loan: { direction: directionOf(y), counterparty: '', ...y.loan, principal: principal || undefined } }));
   const canSave = !!(x.name || x.loan?.counterparty?.trim());
+  const synced = !!a?.synced; // fed by a connection: name, type, currency and balance are read-only
   const [rate, setRate] = useState(() => rateOf(settings, x.currency)); // the rate typed here is saved for that currency
   const [avgKey, setAvgKey] = useState(0); // remounts the average-rate input when "Auto" is switched
   const rated = isFx(x) && rate > 0 && rate !== rateOf(settings, x.currency) ? withRate(settings, x.currency!, rate, 'manual') : settings;
   const valued = withFxCost(a, x, rated); // what saving will give: average rate and rupiah value
   const computed = isFx(x) ? seedAvgRate(x, knownRate(rated, x.currency)) : undefined;
+  /** only the fields a re-sync keeps, and only those you changed */
+  const saveSynced = () => {
+    const y: Account = { ...withPortfolio(x, portfolioOf(x)), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened) };
+    const patch = Object.fromEntries(KEEP_ON_SYNC.filter((k) => y[k] !== (k === 'opened' ? normYear(a!.opened) : a![k])).map((k) => [k, y[k]]));
+    update((d) => editSynced(d, a!.id, patch)); onClose();
+  };
   return (
     <Modal title={a ? (loanKind ? 'Edit loan' : 'Edit account') : preset ? (dir === 'to' ? 'Add loan to someone' : 'Add loan from someone') : draft ? 'Duplicate account' : 'Add account'} onClose={onClose}>
+      {synced && <p className="small muted" style={{ marginTop: 0 }}>Synced from {SOURCE_LABEL[a!.synced!]} — balance updates automatically. <button type="button" className="linklike" onClick={() => { onClose(); onConnections(); }}>Open Connections</button></p>}
       <div className="form">
-        <Field label="Name" full><input className="input" autoFocus value={x.name} onChange={(e) => {
+        <Field label="Name" full><input className="input" autoFocus={!synced} readOnly={synced} value={x.name} onChange={(e) => {
           const name = e.target.value; const bi = bondInfo(name);
           // a government bond series in the name (FR0090, PBS032, ORI025…): it is a bond; fill coupon and maturity when known
           set({ name, ...(bi ? { kind: 'investment' as AccountKind, assetClass: 'bond' as const, ...(bi.coupon && x.interestRate == null ? { interestRate: bi.coupon } : {}), ...(bi.maturity && !x.maturity ? { maturity: bi.maturity } : {}) } : {}) });
         }} placeholder="e.g. BCA, GoPay, Bibit, KPR BTN, FR0090 (DBS)" />{bondInfo(x.name) && <div className="small muted mt-xs">Government bond {bondInfo(x.name)!.code}{bondInfo(x.name)!.coupon ? ` · coupon ${bondInfo(x.name)!.coupon}% · matures ${new Date(bondInfo(x.name)!.maturity + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} (KSEI)` : ': enter its coupon and maturity'}</div>}</Field>
-        <Field label="Type"><select className="input" value={x.kind} onChange={(e) => { const kind = e.target.value as AccountKind; set({ kind, assetClass: kind === 'investment' ? 'mutualfund' : kind === 'asset' ? 'property' : undefined }); }}>
+        <Field label="Type"><select className="input" disabled={synced} value={x.kind} onChange={(e) => { const kind = e.target.value as AccountKind; set({ kind, assetClass: kind === 'investment' ? 'mutualfund' : kind === 'asset' ? 'property' : undefined }); }}>
           {(Object.keys(KIND_LABEL) as AccountKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></Field>
-        <Field label="Currency"><select className="input" value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; const reset = { avgRate: undefined, avgRateAuto: undefined }; setAvgKey((k) => k + 1); if (c === 'IDR') set({ currency: undefined, fxBalance: undefined, ...reset }); else { const r = rateOf(settings, c); setRate(r); set({ ...reset, currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
+        <Field label="Currency"><select className="input" disabled={synced} value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; const reset = { avgRate: undefined, avgRateAuto: undefined }; setAvgKey((k) => k + 1); if (c === 'IDR') set({ currency: undefined, fxBalance: undefined, ...reset }); else { const r = rateOf(settings, c); setRate(r); set({ ...reset, currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
           {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.label}</option>)}</select></Field>
         {isFx(x) ? <>
           <Field label={`${loanKind ? 'Outstanding balance' : 'Balance'} in ${x.currency}`}><input className="input" inputMode="decimal" aria-label="Balance in currency" placeholder="e.g. 12500.50" defaultValue={x.fxBalance ?? ''} key={x.currency} onChange={(e) => { setBalTouched(true); set({ fxBalance: parseFxAmount(e.target.value) }); }} />
@@ -529,7 +537,7 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
             <div className="small muted mt-xs" data-testid="avg-hint">{computed ? `From history: Rp ${fmtRate(computed)}` : 'No history yet: the live rate starts the average.'}</div></Field>
           <Field label="Rupiah value uses"><select className="input" aria-label="Rupiah value uses" value={x.valuation ?? ''} onChange={(e) => set({ valuation: (e.target.value || undefined) as Account['valuation'] })}>
             <option value="">App setting ({settings.fxValuation === 'live' ? 'live rate' : 'my average rate'})</option><option value="average">My average rate</option><option value="live">Live rate</option></select></Field>
-        </> : <Field label={loanKind ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
+        </> : <Field label={loanKind ? 'Outstanding balance' : 'Current balance / value'}>{synced ? <input className="input" readOnly aria-label="Current balance / value" value={money(x.balance)} /> : <MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />}{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
         {loanKind && <>
           <Field label={dir === 'to' ? 'Borrower (who owes you)' : 'Lender (who you owe)'}><input className="input" aria-label="Counterparty" autoComplete="off" value={x.loan?.counterparty ?? ''} placeholder={dir === 'to' ? 'e.g. Budi' : 'e.g. Bank BCA, Pak Andi'} onChange={(e) => setCounterparty(e.target.value)} /></Field>
           <Field label={`${dir === 'to' ? 'Amount lent' : 'Amount borrowed'} (principal)${isFx(x) ? ` in ${x.currency}` : ''}`}><MoneyInput value={x.loan?.principal ?? 0} onChange={setPrincipal} /></Field>
@@ -548,34 +556,35 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
           onChange={(e) => { const c = cleanNo(e.target.value); set({ accountNo: c || undefined, ref: c ? refOf(c) : x.accountNo ? undefined : x.ref }); }} />
           <div className="small muted mt-xs">Kept encrypted on your devices; masked in lists; never sent to Claude.</div></Field>
         {(x.kind === 'investment' || x.kind === 'asset') && (
-          <Field label="Asset class" full><select className="input" value={x.assetClass} onChange={(e) => set({ assetClass: e.target.value as AssetClass })}>
+          <Field label="Asset class" full><select className="input" disabled={synced} value={x.assetClass} onChange={(e) => set({ assetClass: e.target.value as AssetClass })}>
             {INVESTABLE.map((c) => <option key={c} value={c}>{ASSUMPTIONS[c].label}</option>)}</select></Field>
         )}
-        <Field label={loanKind ? 'Year taken' : x.kind === 'investment' || x.kind === 'asset' ? 'Year bought / started' : 'Year opened'}>
+        <Field label={synced ? 'Year bought / started (tahun perolehan)' : loanKind ? 'Year taken' : x.kind === 'investment' || x.kind === 'asset' ? 'Year bought / started' : 'Year opened'}>
           <input className="input" inputMode="numeric" placeholder="e.g. 2019" value={x.opened ?? ''} onChange={(e) => set({ opened: e.target.value.replace(/[^0-9-]/g, '').slice(0, 7) || undefined })} /></Field>
-        <Field label="Interest rate (% per year)"><input className="input" inputMode="decimal" placeholder="e.g. 6.5" defaultValue={x.interestRate ?? ''} onChange={(e) => { const v = e.target.value.replace(',', '.').replace(/[^0-9.]/g, ''); set({ interestRate: v === '' ? undefined : (Number(v) as number) }); }} /></Field>
-        {(x.assetClass === 'bond' || x.assetClass === 'deposit') && <Field label="Maturity date"><input className="input" type="date" value={x.maturity ?? ''} onChange={(e) => set({ maturity: e.target.value || undefined })} />{x.maturity && <div className="small muted mt-xs">{maturityLabel(x.maturity)}</div>}</Field>}
-        <Field label={loanKind ? 'Loan term' : 'Duration / term'}><input className="input" placeholder="e.g. 3 bulan, 12, 1 tahun" defaultValue={x.tenorMonths ? fmtTenor(x.tenorMonths) : ''} onChange={(e) => set({ tenorMonths: parseTenor(e.target.value) })} /></Field>
+        {!synced && <>
+          <Field label="Interest rate (% per year)"><input className="input" inputMode="decimal" placeholder="e.g. 6.5" defaultValue={x.interestRate ?? ''} onChange={(e) => { const v = e.target.value.replace(',', '.').replace(/[^0-9.]/g, ''); set({ interestRate: v === '' ? undefined : (Number(v) as number) }); }} /></Field>
+          {(x.assetClass === 'bond' || x.assetClass === 'deposit') && <Field label="Maturity date"><input className="input" type="date" value={x.maturity ?? ''} onChange={(e) => set({ maturity: e.target.value || undefined })} />{x.maturity && <div className="small muted mt-xs">{maturityLabel(x.maturity)}</div>}</Field>}
+          <Field label={loanKind ? 'Loan term' : 'Duration / term'}><input className="input" placeholder="e.g. 3 bulan, 12, 1 tahun" defaultValue={x.tenorMonths ? fmtTenor(x.tenorMonths) : ''} onChange={(e) => set({ tenorMonths: parseTenor(e.target.value) })} /></Field>
+        </>}
         {x.kind === 'debt' && <>
           <Field label="Monthly installment"><MoneyInput value={x.monthlyPayment || 0} onChange={(monthlyPayment) => set({ monthlyPayment })} /></Field>
         </>}
       </div>
       <div className="row between mt">
-        {a ? <div className="row">
+        {a && !synced ? <div className="row">
           <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button>
           {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x, uid()))}><Copy size={16} />Duplicate</button>}
         </div>   : draft && !preset ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
-        <button className="btn primary" disabled={!canSave} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: idrValue({ ...valued, fxBalance: x.fxBalance }, rated) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
+        <button className="btn primary" disabled={!canSave} onClick={() => { if (synced) { saveSynced(); return; } const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: idrValue({ ...valued, fxBalance: x.fxBalance }, rated) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
   );
 }
 
 /** Editable year cell: type a year (blank clears). */
-function YearCell({ value, onSave, readOnly, title }: { value?: string; onSave?: (y?: string) => void; readOnly?: boolean; title?: string }) {
+function YearCell({ value, onSave }: { value?: string; onSave?: (y?: string) => void }) {
   const [v, setV] = useState(value?.slice(0, 4) ?? '');
   const [focus, setFocus] = useState(false);
-  if (readOnly) return <span className="muted" title={title}>{value ? value.slice(0, 4) : '—'}</span>;
   const commit = () => {
     setFocus(false);
     const old = value?.slice(0, 4) ?? '';
@@ -611,7 +620,7 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
     { key: 'group', label: 'Set group / bank…', onClick: () => setAsk('group') },
     { key: 'spt-yes', label: 'Lapor di SPT: Ya', onClick: () => patch((a) => withSptInclude(a, true), 'Lapor di SPT: Ya') },
     { key: 'spt-no', label: 'Lapor di SPT: Tidak', onClick: () => patch((a) => withSptInclude(a, false), 'Lapor di SPT: Tidak') },
-    { key: 'bulk', label: 'Bulk edit', icon: <Table2 size={14} />, onClick: () => onBulk(data.accounts.filter((a) => sel.isSel(a.id) && !a.synced).map((a) => a.id)), disabled: !data.accounts.some((a) => sel.isSel(a.id) && !a.synced), title: 'Synced app accounts cannot be bulk edited' },
+    { key: 'bulk', label: 'Bulk edit', icon: <Table2 size={14} />, onClick: () => onBulk(data.accounts.filter((a) => sel.isSel(a.id)).map((a) => a.id)), disabled: !sel.count },
     ...exportActions(sel, build),
     { key: 'del', label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: del },
   ];
@@ -633,7 +642,7 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
               <td className="small hide-m">{by === 'bank' ? <>{KIND_LABEL[a.kind]}{a.assetClass && a.kind !== 'debt' ? ` · ${ASSUMPTIONS[a.assetClass].label.split(' (')[0]}` : ''}</> : groupOf(a)}</td>
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}><AcctNo a={a} reveal={reveal} /></td>
               <td><Ccy a={a} /></td>
-              <td>{a.synced ? <YearCell value={a.opened} readOnly title="Oldest position of this app (set years on the positions below)" /> : <YearCell value={a.opened} onSave={(y) => setAccountYear(a.id, y)} />}</td>
+              <td><YearCell value={a.opened} onSave={(y) => setAccountYear(a.id, y)} /></td>
               <td className="small muted hide-m">{ageLabel(a.opened)}</td>
               <td className="r small" style={{ whiteSpace: 'nowrap' }}>{a.interestRate != null ? `${a.interestRate}%` : <span className="muted">—</span>}</td>
               <td className="small hide-m" style={{ whiteSpace: 'nowrap' }}>{a.tenorMonths || a.maturity ? <>{a.tenorMonths ? fmtTenor(a.tenorMonths) : ''}{a.maturity && <span className="muted"> {a.tenorMonths ? '· ' : ''}{maturityLabel(a.maturity).split(' · ')[0]}</span>}</> : <span className="muted">—</span>}</td>

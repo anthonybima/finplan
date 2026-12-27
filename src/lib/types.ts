@@ -42,6 +42,7 @@ export interface Account {
   updatedAt: string;
   synced?: Source; // managed automatically by a connection
   opened?: string; // year the account was opened / asset bought: "2019" (or "2019-03")
+  openedSet?: boolean; // synced account: `opened` was typed by you, so re-syncs keep it instead of the positions' oldest year
   group?: string;  // bank / app / insurer, e.g. "Mayapada": accounts are grouped by it in Portfolio
   currency?: string;    // account currency (ISO, e.g. USD, SGD); absent / IDR = rupiah
   fxBalance?: number;   // amount in that currency; `balance` is its rupiah value under the chosen valuation (lib/fx.ts idrValue)

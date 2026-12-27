@@ -3,15 +3,15 @@
  * Pure functions (no React, no I/O) so they can be unit tested; the Excel / PDF files are made in lib/sptExport.ts.
  * Not an official DJP form: report through Coretax.
  */
-import type { Account, AppData, SptBukti, SptInput, Taxpayer } from './types';
+import type { Account, AppData, BalancePoint, SptBukti, SptInput, Taxpayer } from './types';
 import { ownerOf, accountsOfOwner, mainOwner, ownerList } from './portfolios';
 import { groupOf } from './institutions';
 import { bondInfo } from './bonds';
-import { rateOf, fmtFx, isFx, fmtRate, liveIdr } from './fx';
+import { rateOf, rateInfo, ccyInfo, fmtFx, isFx, fmtRate, liveIdr } from './fx';
 import { refOf } from './accountNo';
 import { monthKey, today } from './format';
 import { yearOf } from './wealthYears';
-import { connId, costIDR } from './holdings';
+import { connId, costIDR, valueIDR } from './holdings';
 import { findCode, GROUP_LABEL, inSpt, type SptCode } from './sptCodes';
 import { counterpartyOf, isPersonName } from './loans';
 import { computeSpt, finalInterest, ptkpLabel, type FinalRow, type TaxResult } from './sptTax';
@@ -27,7 +27,15 @@ export const sptKey = (s: AppData['settings'], year: number, owner = 'all') => (
 /** Tax year to open: the year still being prepared from October (year-end balances are near), else the year being filed (due 31 March). */
 export const defaultTaxYear = (now = new Date()) => (now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1);
 
-export interface HartaRow {
+/** Foreign-currency detail of a row; all unset for rupiah. */
+export interface FxInfo {
+  currency?: string;    // ISO code
+  fxAmount?: number;    // units of that currency behind nilaiSaatIni / saldo (31 Dec)
+  rateYearEnd?: number; // rupiah per unit used for nilaiSaatIni / saldo
+  rateCost?: number;    // rupiah per unit used for nilaiPerolehan
+  rateSource?: string;  // where rateYearEnd comes from
+}
+export interface HartaRow extends FxInfo {
   kode: string; kodeLegacy: string; kategori: string; nama: string;
   tahunPerolehan: string;      // '' when unknown
   nilaiPerolehan: number;      // 0 = not known
@@ -40,7 +48,7 @@ export interface HartaRow {
 }
 /** Where a year-end value comes from: typed for 31 Dec, the account's balance history, the current balance, or last year's SPT. */
 export type Basis = '31des' | 'riwayat' | 'saatIni' | 'sptLalu';
-export interface UtangRow { kode: string; deskripsi: string; pemberiUtang: string; tahun: string; saldo: number; accountId: string; keterangan: string; basis: Basis }
+export interface UtangRow extends FxInfo { kode: string; deskripsi: string; pemberiUtang: string; tahun: string; saldo: number; accountId: string; keterangan: string; basis: Basis }
 export interface Tanggungan { nama: string; nik: string; hubungan: string; pekerjaan: string }
 export interface Penghasilan { rows: { keterangan: string; jumlah: number }[]; total: number }
 export interface SptResult {
@@ -108,10 +116,41 @@ const names = (rows: string[]) => `${rows.slice(0, 4).join(', ')}${rows.length >
 
 const sum = (xs: number[]) => xs.reduce((t, v) => t + v, 0);
 
+const positionsOf = (d: AppData, id: string) => d.holdings.filter((h) => !h.excluded && connId(h) === id);
 /** Nilai perolehan of a synced account from its positions (0 unless every position has an average price). */
 function syncedCost(d: AppData, id: string): number {
-  const hs = d.holdings.filter((h) => !h.excluded && connId(h) === id);
+  const hs = positionsOf(d, id);
   return hs.length && hs.every((h) => h.avgPrice > 0) ? Math.round(sum(hs.map((h) => costIDR(h, d.settings.usdIdr)))) : 0;
+}
+const RATE_SOURCE = { live: 'kurs live', manual: 'kurs diisi manual', default: 'kurs perkiraan' } as const;
+/**
+ * Currency, units and rate behind a row's 31 Dec value. `has` = the value was typed; `point` = the history reading used.
+ * Units: the history reading's `fx`, else (no reading) the current `fxBalance`. Rate = the reading's `r` or today's rate
+ * when the value was made with it, else value ÷ units. Synced accounts: only when every position is in US$, and units
+ * only when the value equals those positions at today's USD/IDR (an older or typed value has no US$ amount to show).
+ */
+function fxInfoOf(d: AppData, a: Account, value: number, has: boolean, point?: BalancePoint): FxInfo {
+  const s = d.settings;
+  if (a.synced) {
+    const hs = positionsOf(d, a.id);
+    if (!hs.length || !hs.every((h) => h.currency === 'USD')) return {};
+    if (Math.round(sum(hs.map((h) => valueIDR(h, s.usdIdr)))) !== value) return { currency: 'USD' };
+    return { currency: 'USD', fxAmount: sum(hs.map((h) => h.qty * h.price)), rateYearEnd: s.usdIdr, rateSource: RATE_SOURCE[rateInfo(s, 'USD').src] };
+  }
+  if (!isFx(a)) return {};
+  const currency = a.currency!, units = point ? point.fx : a.fxBalance;
+  if (!units) return { currency };
+  if (has) return { currency, fxAmount: units, rateYearEnd: value / units, rateSource: 'nilai 31 Des diisi manual' };
+  if (point) return { currency, fxAmount: units, rateYearEnd: point.r || value / units, rateSource: 'riwayat saldo' };
+  return { currency, fxAmount: units, rateYearEnd: rateOf(s, currency), rateSource: RATE_SOURCE[rateInfo(s, currency).src] };
+}
+/** "USD 2.100,00 @ 18.420" (files) or, with `symbol`, "US$ 2.100 @ Rp 18.420" (screen); '' for rupiah rows. */
+export function valasText(x: FxInfo, symbol = false): string {
+  if (!x.currency) return '';
+  const info = ccyInfo(x.currency), code = symbol ? info?.symbol || x.currency : x.currency;
+  if (x.fxAmount == null) return code;
+  const n = new Intl.NumberFormat('id-ID', { minimumFractionDigits: symbol ? 0 : 2, maximumFractionDigits: 2 }).format(x.fxAmount);
+  return `${code} ${n}${x.rateYearEnd ? ` @ ${symbol ? 'Rp ' : ''}${fmtRate(x.rateYearEnd)}` : ''}`;
 }
 /** Typed / carried cost of an account: this year's, else the latest earlier year's. */
 function costFor(d: AppData, year: number, id: string) {
@@ -141,6 +180,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     if (a.needsBalance && !has && !point && !a.balance) noBalance.push(label);
     if (value <= 0 && (point || !a.needsBalance)) continue;
     const basis: Basis = has ? '31des' : point ? 'riwayat' : 'saatIni';
+    const valas = fxInfoOf(d, a, value, has, point);
     if (basis === 'saatIni') current.push(label);
     else if (point && point.d < `${year}-12-01`) old.push(`${label} (${point.d})`);
     const c = findCode(code, debt) as SptCode;
@@ -154,7 +194,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     if (!tahun) noYear.push(label);
     if (debt) {
       const g0 = groupOf(a);
-      utang.push({ kode: c.code, deskripsi: label, pemberiUtang: counterpartyOf(a) || (g0 !== 'Other' ? g0 : a.name), tahun, saldo: value, accountId: a.id, keterangan: note, basis });
+      utang.push({ kode: c.code, deskripsi: label, pemberiUtang: counterpartyOf(a) || (g0 !== 'Other' ? g0 : a.name), tahun, saldo: value, accountId: a.id, keterangan: note, basis, ...valas });
     } else {
       if (g) guessed.push(label);
       // cost: typed or carried; cash at its balance (face value); synced positions from their average price
@@ -163,7 +203,9 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
       const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !fxCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
       const nilaiPerolehan = fxCost ? typedCost || fxCost : kas ? value : typedCost || sc;
       if (!nilaiPerolehan) noCost.push(label);
-      harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, noRekening: a.accountNo || undefined, basis, ...(sc ? { estimasiPerolehan: true } : {}) });
+      // rate behind a cost in foreign units: the average rate (units × avg), or today's rate for synced positions' average price
+      const rateCost = fxCost && !typedCost ? a.avgRate : sc && valas.currency ? s.usdIdr : undefined;
+      harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, noRekening: a.accountNo || undefined, basis, ...valas, ...(rateCost ? { rateCost } : {}), ...(sc ? { estimasiPerolehan: true } : {}) });
     }
   }
 

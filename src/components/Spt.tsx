@@ -7,7 +7,7 @@ import type { ViewProps } from '../App';
 import { Card, Field, MoneyInput, toast } from './ui';
 import { money } from '../lib/format';
 import { mainOwner, ownerList } from '../lib/portfolios';
-import { PTKP_STATUS, buildSpt, defaultTaxYear, sptCodeOf, sptKey, DISCLAIMER, type Basis, type SptResult } from '../lib/spt';
+import { PTKP_STATUS, buildSpt, defaultTaxYear, sptCodeOf, sptKey, valasText, DISCLAIMER, type Basis, type FxInfo, type SptResult } from '../lib/spt';
 import { ptkpLabel, projectSpt } from '../lib/sptTax';
 import { carryCost, emptyPrev, normalisePrev, parsePrevSpt, prevPrompt } from '../lib/sptPrev';
 import { askVision, availableEngines } from '../lib/smartScan';
@@ -67,7 +67,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
   const make = async (kind: 'xlsx' | 'pdf') => { setBusy(kind); try { toast(`${await downloadSpt(r, kind)} dibuat`); } catch (e: any) { toast(e?.message || 'Gagal membuat file'); } setBusy(null); };
 
   /** one row of the preview: code, name, owner, year, value on 31 Dec */
-  const row = (i: number, accountId: string, kode: string, nama: string, thn: string, nilai: number, basis: Basis, cost?: number) => {
+  const row = (i: number, accountId: string, kode: string, nama: string, thn: string, nilai: number, basis: Basis, fx: FxInfo, cost?: number) => {
     const a = byId.get(accountId);
     if (!a) return ( // kept from last year's SPT, no account in FinPlan
       <tr key={`${accountId}-${i}`}>
@@ -86,6 +86,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
         <td data-l={`Nilai 31 Des ${year}`} style={{ minWidth: 120 }}>
           <div className="row" style={{ gap: 4, alignItems: 'center' }}><MoneyInput value={nilai} onChange={(n) => setYearEnd(a.id, n)} />
             {basis === '31des' && <button className="btn ghost sm icon-only" title="Pakai saldo saat ini" aria-label="Pakai saldo saat ini" onClick={() => setYearEnd(a.id)}><RotateCcw size={13} /></button>}</div>
+          {fx.currency && <div className="small muted" data-testid="spt-valas">{valasText(fx, true)}</div>}
           {basis === 'saatIni' && <div className="small muted">saldo saat ini (bukan per 31 Des)</div>}
           {basis === 'riwayat' && <div className="small muted">dari riwayat saldo</div>}
         </td>
@@ -129,7 +130,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
       <div className="scroll-x"><table className="table cardify">
         {head('Nama harta', true)}
         <tbody>
-          {r.harta.map((h, i) => row(i, h.accountId, `${h.kode} (lama ${h.kodeLegacy}) · ${h.kategori}`, h.nama, h.tahunPerolehan, h.nilaiSaatIni, h.basis, h.nilaiPerolehan))}
+          {r.harta.map((h, i) => row(i, h.accountId, `${h.kode} (lama ${h.kodeLegacy}) · ${h.kategori}`, h.nama, h.tahunPerolehan, h.nilaiSaatIni, h.basis, h, h.nilaiPerolehan))}
           {!r.harta.length && <tr><td colSpan={6} className="small muted">Belum ada harta untuk pemilik ini.</td></tr>}
           <tr className="group-row"><td colSpan={4}><b>Jumlah harta</b></td><td className="r"><b>{money(r.totals.perolehan)}</b></td><td className="r"><b>{money(r.totals.harta)}</b></td></tr>
         </tbody>
@@ -139,7 +140,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
       <div className="scroll-x"><table className="table cardify">
         {head('Utang / pemberi utang')}
         <tbody>
-          {r.utang.map((u, i) => row(i, u.accountId, `${u.kode} · ${u.pemberiUtang}`, u.deskripsi, u.tahun, u.saldo, u.basis))}
+          {r.utang.map((u, i) => row(i, u.accountId, `${u.kode} · ${u.pemberiUtang}`, u.deskripsi, u.tahun, u.saldo, u.basis, u))}
           {!r.utang.length && <tr><td colSpan={5} className="small muted">Tidak ada utang.</td></tr>}
           <tr className="group-row"><td colSpan={4}><b>Jumlah utang</b></td><td className="r"><b>{money(r.totals.utang)}</b></td></tr>
           <tr className="group-row"><td colSpan={4}><b>Harta bersih (harta − utang)</b></td><td className={`r ${r.totals.hartaBersih < 0 ? 'neg' : ''}`}><b>{money(r.totals.hartaBersih)}</b></td></tr>

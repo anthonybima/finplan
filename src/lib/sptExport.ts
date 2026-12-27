@@ -1,30 +1,37 @@
 /** Excel and PDF files of the SPT Tahunan draft (lib/spt.ts). The libraries are loaded only when a file is made. */
 import { addAoaSheet, loadPdfLibs, pdfText, saveFile } from './tableExport';
 import { money, today } from './format';
-import { DISCLAIMER, PTKP_STATUS, WATERMARK, sptFileName, type SptResult } from './spt';
+import { DISCLAIMER, PTKP_STATUS, WATERMARK, sptFileName, valasText, type FxInfo, type SptResult } from './spt';
+import { fmtRate } from './fx';
 import { ptkpLabel } from './sptTax';
 
 type Cell = string | number;
 /** One lampiran: shared by the Excel and PDF files. `widths` in mm for A4 portrait (sum ≤ 190); `nums` = money columns. */
-interface Table { sheet: string; title: string; head: string[]; body: Cell[][]; total?: Cell[]; widths: number[]; nums: number[] }
+interface Table { sheet: string; title: string; head: string[]; body: Cell[][]; total?: Cell[]; widths: number[]; nums: number[]; decimals?: number[] /* valas and rate columns, #,##0.00 */ }
 
 const BLANK = 3; // empty template rows
 const blanks = (n: number, cols: number): Cell[][] => Array.from({ length: BLANK }, (_, i) => [i + 1, ...Array(cols - 1).fill('')]);
 const nz = (n: number): Cell => n || '';
+/** PDF column: "USD 2.100,00 @ 18.420" (+ the cost rate), "IDR" for rupiah. */
+const valasCell = (x: FxInfo) => [valasText(x) || 'IDR', x.rateCost ? `perolehan @ ${fmtRate(x.rateCost)}` : ''].filter(Boolean).join('\n');
 
-export function sptTables(r: SptResult): Table[] {
+/** `compact` (PDF): currency, units and rates in one column so the table still fits A4. */
+
+export function sptTables(r: SptResult, compact = false): Table[] {
   const y = r.year;
   const A: Table = {
     sheet: 'L-1 A Harta', title: `L-1 A — Daftar Harta pada 31 Desember ${y}`,
-    head: ['No', 'Kode Harta (Coretax)', 'Kode (lama)', 'Kategori', 'Nama harta', 'Nomor rekening', 'Tahun perolehan', 'Nilai perolehan (Rp)', `Nilai per 31 Des ${y} (Rp)`, 'Keterangan'],
-    body: r.harta.map((h, i) => [i + 1, h.kode, h.kodeLegacy, h.kategori, h.nama, h.noRekening || '', h.tahunPerolehan, nz(h.nilaiPerolehan), h.nilaiSaatIni, h.keterangan]),
-    total: ['', '', '', '', 'Jumlah harta', '', '', '', r.totals.harta, ''], widths: [7, 13, 10, 20, 32, 22, 12, 19, 22, 33], nums: [7, 8],
+    head: ['No', 'Kode Harta (Coretax)', 'Kode (lama)', 'Kategori', 'Nama harta', 'Nomor rekening', ...(compact ? ['Valas @ kurs'] : ['Mata uang', 'Jumlah valas', 'Kurs perolehan (Rp)', 'Kurs 31 Des (Rp)']), 'Tahun perolehan', 'Nilai perolehan (Rp)', `Nilai per 31 Des ${y} (Rp)`, 'Keterangan'],
+    body: r.harta.map((h, i) => [i + 1, h.kode, h.kodeLegacy, h.kategori, h.nama, h.noRekening || '', ...(compact ? [valasCell(h)] : [h.currency || 'IDR', h.fxAmount ?? '', h.rateCost ?? '', h.rateYearEnd ?? '']), h.tahunPerolehan, nz(h.nilaiPerolehan), h.nilaiSaatIni, h.keterangan]),
+    total: ['', '', '', '', 'Jumlah harta', '', ...(compact ? [''] : ['', '', '', '']), '', '', r.totals.harta, ''],
+    ...(compact ? { widths: [7, 13, 9, 16, 26, 20, 23, 13, 19, 22, 22], nums: [8, 9] } : { widths: [7, 13, 10, 20, 32, 22, 12, 17, 18, 18, 12, 19, 22, 33], nums: [11, 12], decimals: [7, 8, 9] }),
   };
   const B: Table = {
     sheet: 'L-1 B Utang', title: `L-1 B — Daftar Utang pada 31 Desember ${y}`,
-    head: ['No', 'Kode Utang (Coretax)', 'Deskripsi utang', 'Nama pemberi utang', 'Tahun peminjaman', `Saldo per 31 Des ${y} (Rp)`, 'Keterangan'],
-    body: r.utang.map((u, i) => [i + 1, u.kode, u.deskripsi, u.pemberiUtang, u.tahun, u.saldo, u.keterangan]),
-    total: ['', '', 'Jumlah utang', '', '', r.totals.utang, ''], widths: [7, 17, 46, 34, 17, 26, 43], nums: [5],
+    head: ['No', 'Kode Utang (Coretax)', 'Deskripsi utang', 'Nama pemberi utang', ...(compact ? ['Valas @ kurs'] : ['Mata uang', 'Jumlah valas', 'Kurs 31 Des (Rp)']), 'Tahun peminjaman', `Saldo per 31 Des ${y} (Rp)`, 'Keterangan'],
+    body: r.utang.map((u, i) => [i + 1, u.kode, u.deskripsi, u.pemberiUtang, ...(compact ? [valasCell(u)] : [u.currency || 'IDR', u.fxAmount ?? '', u.rateYearEnd ?? '']), u.tahun, u.saldo, u.keterangan]),
+    total: ['', '', 'Jumlah utang', '', ...(compact ? [''] : ['', '', '']), '', r.totals.utang, ''],
+    ...(compact ? { widths: [7, 15, 40, 30, 28, 15, 26, 29], nums: [6] } : { widths: [7, 17, 46, 34, 12, 17, 18, 17, 26, 43], nums: [8], decimals: [5, 6] }),
   };
   const C: Table = {
     sheet: 'L-1 C Tanggungan', title: 'L-1 C — Daftar Anggota Keluarga yang Menjadi Tanggungan',
@@ -59,6 +66,23 @@ export function sptTables(r: SptResult): Table[] {
   return [A, B, C, D, E, ...(r.final.length ? [F] : []), ...(r.family.length ? [G] : [])];
 }
 
+/** One line per currency (assets and debts apart): units, effective rate at 31 Dec = rupiah ÷ units, average cost rate = Σ units × cost rate ÷ Σ units. */
+export function sptRates(r: SptResult) {
+  const rows = [...r.harta.map((h) => ({ ...h, pos: 'Harta', idr: h.nilaiSaatIni })), ...r.utang.map((u) => ({ ...u, pos: 'Utang', idr: u.saldo }))].filter((x) => x.currency && x.fxAmount != null);
+  const groups = new Map<string, typeof rows>();
+  for (const x of rows) groups.set(`${x.currency}|${x.pos}`, [...(groups.get(`${x.currency}|${x.pos}`) || []), x]);
+  const add = (xs: number[]) => xs.reduce((t, v) => t + v, 0);
+  return [...groups.values()].map((xs) => {
+    const units = add(xs.map((x) => x.fxAmount!)), cost = xs.filter((x) => x.rateCost), costUnits = add(cost.map((x) => x.fxAmount!));
+    return {
+      currency: xs[0].currency!, pos: xs[0].pos, units,
+      rate: units ? add(xs.map((x) => x.idr)) / units : 0,
+      avg: costUnits ? add(cost.map((x) => x.fxAmount! * x.rateCost!)) / costUnits : 0,
+      source: [...new Set([...xs.map((x) => x.rateSource), ...(cost.length ? ['kurs rata-rata (perolehan)'] : [])].filter(Boolean))].join(', '),
+    };
+  }).sort((a, z) => a.currency.localeCompare(z.currency) || a.pos.localeCompare(z.pos));
+}
+
 /** Identity and summary lines of the "Induk" sheet / the PDF header block. */
 export function sptInduk(r: SptResult): [string, Cell][] {
   const t = r.taxpayer;
@@ -83,7 +107,7 @@ const stamp = () => `Dibuat ${today()} oleh FinPlan`;
 
 export async function sptWorkbook(r: SptResult): Promise<Uint8Array> {
   const XLSX = await import('xlsx');
-  const RP = '#,##0';
+  const RP = '#,##0', DEC = '#,##0.00';
   const wb = XLSX.utils.book_new();
   /** rows → sheet with column widths; `rupiah` columns (all when omitted) get the rupiah number format */
   const add = (name: string, aoa: Cell[][], widths: number[], rupiah?: number[]) => addAoaSheet(XLSX, wb, name, aoa, widths, RP, rupiah); // rupiah columns (all when omitted) get the number format
@@ -102,14 +126,23 @@ export async function sptWorkbook(r: SptResult): Promise<Uint8Array> {
       const tot = t.total && ws[XLSX.utils.encode_cell({ r: last, c })];
       if (tot && typeof tot.v === 'number') tot.f = `SUM(${XLSX.utils.encode_cell({ r: 4, c })}:${XLSX.utils.encode_cell({ r: last - 1, c })})`;
     }
+    for (const c of t.decimals || []) for (let row = 4; row <= last; row++) {
+      const cell = ws[XLSX.utils.encode_cell({ r: row, c })];
+      if (cell && typeof cell.v === 'number') cell.z = DEC;
+    }
   }
+  const rates = sptRates(r);
+  if (rates.length) addAoaSheet(XLSX, wb, 'Kurs', [
+    [DISCLAIMER], [`Kurs yang dipakai — 31 Desember ${r.year}`], [], ['Mata uang', 'Posisi', 'Jumlah valas', 'Kurs 31 Des (Rp)', 'Kurs perolehan rata-rata (Rp)', 'Sumber'],
+    ...rates.map((x) => [x.currency, x.pos, x.units, x.rate, x.avg || '', x.source]),
+  ], [12, 10, 18, 18, 28, 44], DEC);
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as Uint8Array;
 }
 
 /* ---------------------------------------------------------------- PDF */
 
 const rp = (v: Cell) => pdfText(typeof v === 'number' ? money(v) : String(v));
-const plain = (row: Cell[], nums: number[]) => row.map((v, i) => (nums.includes(i) ? rp(v) : pdfText(String(v))));
+const plain = (row: Cell[], nums: number[]) => row.map((v, i) => (nums.includes(i) ? rp(v) : String(v).split('\n').map(pdfText).join('\n')));
 
 export async function sptPdf(r: SptResult): Promise<Uint8Array> {
   const { jsPDF, autoTable } = await loadPdfLibs();
@@ -122,7 +155,7 @@ export async function sptPdf(r: SptResult): Promise<Uint8Array> {
   autoTable(doc, { startY: y, body: sptInduk(r).map(([k, v]) => [k, pdfText(String(v))]), theme: 'plain', styles: { fontSize: 8, cellPadding: 0.6 }, columnStyles: { 0: { cellWidth: 38, fontStyle: 'bold' } }, margin: { left: M, right: M } });
   const sums = summary(r);
   autoTable(doc, { startY: (doc as any).lastAutoTable.finalY + 2, body: sums.map(([k, v]) => [k, rp(v)]), theme: 'plain', tableWidth: 'wrap', styles: { fontSize: 8, cellPadding: 0.6 }, columnStyles: { 0: { cellWidth: 60, fontStyle: 'bold' }, 1: { halign: 'right', cellWidth: 40 } }, margin: { left: M, right: M } });
-  for (const t of sptTables(r)) {
+  for (const t of sptTables(r, true)) {
     const startY = (doc as any).lastAutoTable.finalY + 6;
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
     if (startY > H - 40) doc.addPage();
