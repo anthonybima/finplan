@@ -1,10 +1,13 @@
 /**
  * Balance history per account. ONE choke point: store.ts runs `withBalanceHistory(prev, next)` on every data update (edit modal, monthly update,
  * bulk edit, imports, e-statements, connector sync, FX revaluation…), so no caller has to remember to record anything.
- * Pure, depends only on format.ts, so it is unit tested without the UI.
+ * The same pass keeps the average rate and rupiah value of foreign-currency accounts (lib/fxCost.ts).
+ * Pure, so it is unit tested without the UI.
  */
 import type { Account, AppData, BalancePoint, HistorySrc } from './types';
 import { today } from './format';
+import { isFx } from './fx';
+import { knownRate, withFxCost } from './fxCost';
 
 export const MAX_POINTS = 60;
 const DAY = /^\d{4}-\d{2}-\d{2}/;
@@ -19,7 +22,7 @@ export function capHistory(h: BalancePoint[], max = MAX_POINTS): BalancePoint[] 
 }
 
 /** The reading of an account today (the original-currency amount only for foreign-currency accounts). */
-export const pointOf = (a: Account, d: string, src?: HistorySrc): BalancePoint => ({ d, v: a.balance, ...(a.currency && a.currency !== 'IDR' && a.fxBalance != null ? { fx: a.fxBalance } : {}), ...(src ? { src } : {}) });
+export const pointOf = (a: Account, d: string, src?: HistorySrc, r?: number): BalancePoint => ({ d, v: a.balance, ...(isFx(a) && a.fxBalance != null ? { fx: a.fxBalance, ...(r ? { r } : {}) } : {}), ...(src ? { src } : {}) });
 
 /** Add a reading; a second reading on the same day replaces the first (so frequent price refreshes keep one point per day). */
 export const addPoint = (h: BalancePoint[], p: BalancePoint): BalancePoint[] => capHistory([...h.filter((x) => x.d !== p.d), p].sort((a, z) => (a.d < z.d ? -1 : a.d > z.d ? 1 : 0)));
@@ -33,22 +36,28 @@ const sameReading = (p: BalancePoint, q: BalancePoint) => p.v === q.v && (p.fx ?
  * Returns `next` itself when nothing changed, so React state stays stable.
  */
 export function withBalanceHistory(prev: AppData | null | undefined, next: AppData, day = today(), src?: HistorySrc): AppData {
-  if (prev && prev.accounts === next.accounts) return next;
+  const rates = (d: AppData) => JSON.stringify([d.settings?.usdIdr, d.settings?.fxRates, d.settings?.fxValuation]);
+  if (prev && prev.accounts === next.accounts && rates(prev) === rates(next)) return next;
   const old = new Map((prev?.accounts || []).map((a) => [a.id, a]));
   let changed = false;
-  const accounts = next.accounts.map((a) => {
-    const o = old.get(a.id);
+  const accounts = next.accounts.map((raw) => {
+    const o = old.get(raw.id), a = next.settings ? withFxCost(o, raw, next.settings) : raw;
     let h = a.history?.length ? a.history : o?.history?.length ? o.history : undefined;
     let out = h;
     if (!a.needsBalance && Number.isFinite(a.balance)) {
-      const cur = pointOf(a, day, src ?? (a.synced ? 'sync' : 'manual'));
+      const cur = pointOf(a, day, src ?? (a.synced ? 'sync' : 'manual'), isFx(a) && next.settings ? knownRate(next.settings, a.currency) : undefined);
       if (!h) {
         // first time we see this account's balance: a changed existing account first keeps its previous reading
         const was = o && !o.needsBalance && Number.isFinite(o.balance) && !sameReading(pointOf(o, ''), pointOf(a, '')) ? pointOf(o, dayOf(o.updatedAt) || day, o.synced ? 'sync' : 'manual') : null;
         out = was ? addPoint([was], cur) : [{ ...cur, d: dayOf(a.updatedAt) || day }];
       } else if (!sameReading(h[h.length - 1], cur)) out = addPoint(h, cur);
+      else {
+        // only the live rate moved (average valuation): keep one market-rate reading per month, e.g. for the SPT on 31 Dec
+        const last = h[h.length - 1];
+        if (cur.r && last.r && cur.r !== last.r) out = last.d === cur.d ? [...h.slice(0, -1), { ...last, r: cur.r }] : addPoint(h.filter((p) => !(p.ro && p.d.slice(0, 7) === day.slice(0, 7))), { ...cur, ro: true });
+      }
     }
-    if (out === a.history) return a;
+    if (out === a.history && a === raw) return raw;
     changed = true;
     return out ? { ...a, history: out } : a;
   });

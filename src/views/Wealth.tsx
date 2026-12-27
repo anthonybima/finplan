@@ -34,24 +34,36 @@ import { DemoBanner } from '../components/DemoBanner';
 import { InsuranceSection } from '../components/Insurance';
 import { bondInfo, maturityLabel } from '../lib/bonds';
 import { fmtTenor, parseTenor } from '../lib/tenor';
-import { ccyInfo, CURRENCIES, exposure, fetchRates, fmtFx, fmtRate, isFx, parseFxAmount, rateInfo, rateOf, usdOf, usedCurrencies, withRate } from '../lib/fx';
+import { fxGain, idrValue, valuationRate, ccyInfo, CURRENCIES, exposure, fetchRates, fmtFx, fmtRate, isFx, parseFxAmount, rateInfo, rateOf, usdOf, usedCurrencies, withRate } from '../lib/fx';
+import { fxSummary, knownRate, seedAvgRate, withFxCost } from '../lib/fxCost';
+import { FxValuationToggle } from '../components/FxValuation';
 /** Small tag with the account holder's name (only when set). */
 const OwnerTag = ({ a }: { a: Account }) => (a.owner ? <> <span className="ccy-tag" title="Pemilik rekening">{a.owner}</span></> : null);
 const Ccy = ({ a }: { a: Account }) => <span className={`ccy-tag ${isFx(a) ? 'fx' : ''}`}>{a.currency || 'IDR'}</span>;
 
+/** "+Rp 525.000" (FX gain / loss). */
+const gainText = (n: number) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
+const gainTone = (n: number) => (n > 0 ? 'pos' : n < 0 ? 'neg' : '');
+/** Under a foreign-currency amount: "avg Rp 16.250 · live Rp 16.500 · +Rp 525.000 (+1.5%)". */
+function FxLine({ a, s }: { a: Account; s: ViewProps['data']['settings'] }) {
+  if (!isFx(a) || a.needsBalance) return null;
+  const g = fxGain(a, s);
+  return <span className="small muted" data-testid="fx-line" style={{ display: 'block', whiteSpace: 'normal' }}>{a.avgRate ? `avg Rp ${fmtRate(a.avgRate)} · ` : ''}live Rp {fmtRate(rateOf(s, a.currency))}{g && <span className={gainTone(g.abs)}> · {gainText(g.abs)} ({g.pct < 0 ? '−' : '+'}{Math.abs(g.pct * 100).toFixed(1)}%)</span>}</span>;
+}
+
 /** Balance as the bank shows it: "US$ 12,500.00 ≈ Rp 206 jt" for foreign-currency accounts. */
-function Bal({ a, block }: { a: Account; block?: boolean }) {
+function Bal({ a, s, block }: { a: Account; s: ViewProps['data']['settings']; block?: boolean }) {
   if (a.needsBalance) return <NoBal />;
   const sign = a.kind === 'debt' ? '−' : '';
   if (!isFx(a)) return <>{sign}{money(a.balance)}</>;
-  return <span title={`${a.currency}/IDR rate used for net worth`}>{sign}{fmtFx(a.fxBalance ?? 0, a.currency)}{block ? <br /> : ' '}<span className="small muted">≈ {sign}{money(a.balance)}</span></span>;
+  return <span title={`${a.currency}/IDR rate used for net worth`}>{sign}{fmtFx(a.fxBalance ?? 0, a.currency)}{block ? <br /> : ' '}<span className="small muted">≈ {sign}{money(a.balance)}</span><FxLine a={a} s={s} /></span>;
 }
 
 /** Wealth by currency, with the total in rupiah and US dollars. */
-function CurrencyCard({ data }: { data: ViewProps['data'] }) {
+function CurrencyCard({ data, update }: { data: ViewProps['data']; update: ViewProps['update'] }) {
   const rows = useMemo(() => exposure(data, valueIDR), [data]);
   if (!rows.length) return null;
-  const net = rows.reduce((s, r) => s + r.netIdr, 0);
+  const net = rows.reduce((s, r) => s + r.netIdr, 0), fx = fxSummary(data);
   return (
     <Card title="Portfolio by currency" className="mt" action={<span className="row" style={{ gap: 10, alignItems: 'center' }}><span className="small"><b>{money(net)}</b> · ≈ <b>{usdOf(data.settings, net)}</b></span><ExportMenu build={() => currencySpec(data)} /></span>}>
       <div className="scroll-x"><Table primary={2}>
@@ -65,6 +77,22 @@ function CurrencyCard({ data }: { data: ViewProps['data'] }) {
             <td className="r small hide-m">{Math.round(r.share * 100)}%</td>
           </tr>))}</tbody>
       </Table></div>
+      {fx.length > 0 && <div className="mt">
+        <FxValuationToggle data={data} update={update} />
+        <div className="scroll-x mt-s"><Table primary={2} data-testid="fx-summary">
+          <thead><tr><th>Currency</th><th className="r">Units</th><th className="r">Average rate</th><th className="r">Live rate</th><th className="r">Rp at average</th><th className="r">Rp at live</th><th className="r">Unrealised FX gain</th></tr></thead>
+          <tbody>{fx.map((r) => (
+            <tr key={r.code}>
+              <td><span className="ccy-tag fx">{r.code}</span></td>
+              <td className="r" style={{ whiteSpace: 'nowrap' }}>{fmtFx(r.units, r.code)}</td>
+              <td className="r" style={{ whiteSpace: 'nowrap' }}>{r.avgRate ? `Rp ${fmtRate(r.avgRate)}` : '—'}</td>
+              <td className="r" style={{ whiteSpace: 'nowrap' }}>Rp {fmtRate(r.liveRate)}</td>
+              <td className="r" style={{ whiteSpace: 'nowrap' }}>{money(r.atAvg)}</td>
+              <td className="r" style={{ whiteSpace: 'nowrap' }}>{money(r.atLive)}</td>
+              <td className={`r ${gainTone(r.gain)}`} style={{ whiteSpace: 'nowrap' }}>{gainText(r.gain)}</td>
+            </tr>))}</tbody>
+        </Table></div>
+      </div>}
       <div className="small muted mt-s">Includes app positions in their own currency (US stocks in USD). US$ at USD/IDR {fmtRate(rateOf(data.settings, 'USD'))}.</div>
     </Card>
   );
@@ -133,7 +161,7 @@ function CompactList({ data, by, reveal, onOpen, missing, onEnter }: { data: Vie
   const toggle = (n: string) => setOpen((o) => { const x = new Set(o); if (x.has(n)) x.delete(n); else x.add(n); return x; });
   const Row = ({ a }: { a: Account }) => (
     <button className="cl-acct" onClick={() => onOpen(a)}>
-      <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<OwnerTag a={a} /><span className="cl-sub">{[by !== 'bank' && groupOf(a) !== 'Other' && groupOf(a) !== a.name ? groupOf(a) : '', by !== 'type' ? KIND_LABEL[a.kind] : '', showNo(a, reveal), a.interestRate ? `${a.interestRate}%` : '', a.tenorMonths ? fmtTenor(a.tenorMonths) : '', a.maturity ? maturityLabel(a.maturity).split(' · ')[0] : ''].filter(Boolean).join(' · ')}</span></span>
+      <span className="cl-name">{a.name}{isFx(a) && <> <span className="ccy-tag fx">{a.currency}</span></>}<OwnerTag a={a} /><span className="cl-sub">{[by !== 'bank' && groupOf(a) !== 'Other' && groupOf(a) !== a.name ? groupOf(a) : '', by !== 'type' ? KIND_LABEL[a.kind] : '', showNo(a, reveal), a.interestRate ? `${a.interestRate}%` : '', a.tenorMonths ? fmtTenor(a.tenorMonths) : '', a.maturity ? maturityLabel(a.maturity).split(' · ')[0] : ''].filter(Boolean).join(' · ')}</span><FxLine a={a} s={data.settings} /></span>
       <span className={`cl-amt ${a.kind === 'debt' ? 'neg' : ''}`}>{a.needsBalance ? <span className="muted small">not entered</span> : isFx(a) ? <>{a.kind === 'debt' ? '−' : ''}{fmtFx(a.fxBalance ?? 0, a.currency)}<span className="cl-sub r">≈ {money(a.balance, true)}</span></> : <>{a.kind === 'debt' ? '−' : ''}{money(a.balance, true)}</>}<AcctDelta a={a} /></span>
     </button>
   );
@@ -243,7 +271,7 @@ function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: Vi
       {tab === 'split' && cur === 'all' && <IncomeSplit data={full} update={update} />}
       {tab === 'alloc' && <AllocationCard data={data} update={update} />}
       {tab === 'growth' && <GrowthCard data={data} />}
-      {tab === 'currency' && <CurrencyCard data={data} />}
+      {tab === 'currency' && <CurrencyCard data={data} update={update} />}
       {tab === 'rates' && fx && <RatesCard data={data} update={update} />}
       {tab === 'year' && data.accounts.length > 0 && <ByYear data={data} />}
       {tab === 'loans' && <LoansCard data={data} update={update} focusId={loanFocus} onEdit={onEditLoan} onNew={onNewLoan} />}
@@ -367,7 +395,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
                 <div className="ico"><I size={18} /></div>
                 <div className="grow"><div className="title">{a.name} <Ccy a={a} /><OwnerTag a={a} /></div>
                   <div className="small muted">{a.assetClass && a.kind !== 'debt' ? ASSUMPTIONS[a.assetClass].label.split(' (')[0] : KIND_LABEL[a.kind]}{showNo(a, reveal) ? <> · <AcctNo a={a} reveal={reveal} /></> : ''}{a.interestRate ? ` · ${a.interestRate}%/yr${netNote(a)}` : ''}{a.tenorMonths ? ` · ${fmtTenor(a.tenorMonths)}` : ''}{a.maturity ? ` · ${maturityLabel(a.maturity)}` : ''}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}{a.synced ? ' · auto-synced' : ''}</div></div>
-                <div className={`amt ${a.kind === 'debt' ? 'neg' : ''}`}><Bal a={a} block /><AcctDelta a={a} /></div>
+                <div className={`amt ${a.kind === 'debt' ? 'neg' : ''}`}><Bal a={a} s={data.settings} block /><AcctDelta a={a} /></div>
               </div>); })}
           </Card>
         ))}
@@ -388,7 +416,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
                       {a.assetClass && k !== 'debt' ? ASSUMPTIONS[a.assetClass].label + ' · ' : ''}
                       {groupOf(a) !== 'Other' && groupOf(a) !== a.name ? `${groupOf(a)} · ` : ''}{showNo(a, reveal) ? <><AcctNo a={a} reveal={reveal} /> · </> : ''}{a.synced ? 'auto-synced · ' : ''}{a.interestRate ? `${a.interestRate}%/yr${netNote(a)} · ` : ''}{a.tenorMonths ? `${fmtTenor(a.tenorMonths)} · ` : ''}{a.maturity ? `${maturityLabel(a.maturity)} · ` : ''}{a.monthlyPayment ? `${money(a.monthlyPayment)}/mo · ` : ''}{a.updatedAt ? `updated ${fmtDate(a.updatedAt)}` : 'not updated yet'}{a.opened ? ` · since ${a.opened.slice(0, 4)}` : ''}
                     </div></div>
-                  <div className={`amt ${k === 'debt' ? 'neg' : ''}`}><Bal a={a} block /><AcctDelta a={a} /></div>
+                  <div className={`amt ${k === 'debt' ? 'neg' : ''}`}><Bal a={a} s={data.settings} block /><AcctDelta a={a} /></div>
                 </div>
               ))}
             </Card>
@@ -479,6 +507,10 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
   const setPrincipal = (principal: number) => setX((y) => ({ ...y, ...(!a && !balTouched ? (isFx(y) ? { fxBalance: principal } : { balance: principal }) : {}), loan: { direction: directionOf(y), counterparty: '', ...y.loan, principal: principal || undefined } }));
   const canSave = !!(x.name || x.loan?.counterparty?.trim());
   const [rate, setRate] = useState(() => rateOf(settings, x.currency)); // the rate typed here is saved for that currency
+  const [avgKey, setAvgKey] = useState(0); // remounts the average-rate input when "Auto" is switched
+  const rated = isFx(x) && rate > 0 && rate !== rateOf(settings, x.currency) ? withRate(settings, x.currency!, rate, 'manual') : settings;
+  const valued = withFxCost(a, x, rated); // what saving will give: average rate and rupiah value
+  const computed = isFx(x) ? seedAvgRate(x, knownRate(rated, x.currency)) : undefined;
   return (
     <Modal title={a ? (loanKind ? 'Edit loan' : 'Edit account') : preset ? (dir === 'to' ? 'Add loan to someone' : 'Add loan from someone') : draft ? 'Duplicate account' : 'Add account'} onClose={onClose}>
       <div className="form">
@@ -489,13 +521,18 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
         }} placeholder="e.g. BCA, GoPay, Bibit, KPR BTN, FR0090 (DBS)" />{bondInfo(x.name) && <div className="small muted mt-xs">Government bond {bondInfo(x.name)!.code}{bondInfo(x.name)!.coupon ? ` · coupon ${bondInfo(x.name)!.coupon}% · matures ${new Date(bondInfo(x.name)!.maturity + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} (KSEI)` : ': enter its coupon and maturity'}</div>}</Field>
         <Field label="Type"><select className="input" value={x.kind} onChange={(e) => { const kind = e.target.value as AccountKind; set({ kind, assetClass: kind === 'investment' ? 'mutualfund' : kind === 'asset' ? 'property' : undefined }); }}>
           {(Object.keys(KIND_LABEL) as AccountKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></Field>
-        <Field label="Currency"><select className="input" value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; if (c === 'IDR') set({ currency: undefined, fxBalance: undefined }); else { const r = rateOf(settings, c); setRate(r); set({ currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
+        <Field label="Currency"><select className="input" value={x.currency || 'IDR'} onChange={(e) => { const c = e.target.value; const reset = { avgRate: undefined, avgRateAuto: undefined }; setAvgKey((k) => k + 1); if (c === 'IDR') set({ currency: undefined, fxBalance: undefined, ...reset }); else { const r = rateOf(settings, c); setRate(r); set({ ...reset, currency: c, fxBalance: isFx(x) ? x.fxBalance : Math.round((x.balance / r) * 100) / 100 }); } }}>
           {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.label}</option>)}</select></Field>
         {isFx(x) ? <>
           <Field label={`${loanKind ? 'Outstanding balance' : 'Balance'} in ${x.currency}`}><input className="input" inputMode="decimal" aria-label="Balance in currency" placeholder="e.g. 12500.50" defaultValue={x.fxBalance ?? ''} key={x.currency} onChange={(e) => { setBalTouched(true); set({ fxBalance: parseFxAmount(e.target.value) }); }} />
-            <div className="small muted mt-xs">≈ {money(Math.round((x.fxBalance ?? 0) * rate))} at {fmtRate(rate)}</div>{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>
+            <div className="small muted mt-xs">≈ {money(idrValue({ ...valued, fxBalance: x.fxBalance ?? 0 }, rated))} at {fmtRate(valuationRate(valued, rated))}</div>{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>
           <Field label={`${x.currency}/IDR rate`}><input className="input" inputMode="decimal" aria-label="Rate" defaultValue={rate || ''} key={'r' + x.currency} onChange={(e) => setRate(parseFxAmount(e.target.value))} />
             <div className="small muted mt-xs">Used for all {x.currency} accounts. {rateInfo(settings, x.currency!).src === 'live' ? 'Live rate.' : 'Type your bank’s rate, or use Update rates in Portfolio.'}</div></Field>
+          <Field label={`Average rate (Rp per ${x.currency})`}><input className="input" inputMode="decimal" aria-label={`Average rate (Rp per ${x.currency})`} placeholder={valued.avgRate ? fmtRate(valued.avgRate) : 'your kurs rata-rata'} defaultValue={x.avgRate ? String(Math.round(x.avgRate * 100) / 100).replace('.', ',') : ''} key={'avg' + x.currency + avgKey} onChange={(e) => set({ avgRate: parseFxAmount(e.target.value) || undefined, avgRateAuto: false })} />
+            <label className="small row mt-xs" style={{ gap: 6, alignItems: 'center' }}><input type="checkbox" checked={x.avgRateAuto !== false} onChange={(e) => { setAvgKey((k) => k + 1); set(e.target.checked ? { avgRateAuto: true, avgRate: computed } : { avgRateAuto: false }); }} /> Auto from history</label>
+            <div className="small muted mt-xs" data-testid="avg-hint">{computed ? `From history: Rp ${fmtRate(computed)}` : 'No history yet: the live rate starts the average.'}</div></Field>
+          <Field label="Rupiah value uses"><select className="input" aria-label="Rupiah value uses" value={x.valuation ?? ''} onChange={(e) => set({ valuation: (e.target.value || undefined) as Account['valuation'] })}>
+            <option value="">App setting ({settings.fxValuation === 'live' ? 'live rate' : 'my average rate'})</option><option value="average">My average rate</option><option value="live">Live rate</option></select></Field>
         </> : <Field label={loanKind ? 'Outstanding balance' : 'Current balance / value'}><MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
         {loanKind && <>
           <Field label={dir === 'to' ? 'Borrower (who owes you)' : 'Lender (who you owe)'}><input className="input" aria-label="Counterparty" autoComplete="off" value={x.loan?.counterparty ?? ''} placeholder={dir === 'to' ? 'e.g. Budi' : 'e.g. Bank BCA, Pak Andi'} onChange={(e) => setCounterparty(e.target.value)} /></Field>
@@ -531,7 +568,7 @@ function AccountModal({ a, draft, preset, onDuplicate, onClose, update, groups, 
           <button className="btn danger" onClick={() => { update((d) => ({ ...d, accounts: d.accounts.filter((y) => y.id !== a.id) })); onClose(); }}><Trash2 size={16} />Delete</button>
           {onDuplicate && <button className="btn" title="Open a copy as a new account (not saved until you press Save)" onClick={() => onDuplicate(duplicateOf(x, uid()))}><Copy size={16} />Duplicate</button>}
         </div>   : draft && !preset ? <span className="small muted">Copy of “{draft.name.replace(/ \(copy\)$/, '')}” · account number not copied</span> : <span />}
-        <button className="btn primary" disabled={!canSave} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: Math.round((x.fxBalance ?? 0) * rate) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
+        <button className="btn primary" disabled={!canSave} onClick={() => { const { needsBalance, ...rest } = x; const fx = isFx(x); const y: Account = syncLoan({ ...withPortfolio(rest as Account, portfolioOf(x)), name: x.name.trim() || loanName(dir, x.loan?.counterparty ?? '') || x.name, ...(fx ? { balance: idrValue({ ...valued, fxBalance: x.fxBalance }, rated) } : { currency: undefined, fxBalance: undefined }), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened), updatedAt: today(), ...(needsBalance && !balTouched && !(fx ? x.fxBalance : x.balance) ? { needsBalance: true } : {}) }); update((d) => ({ ...d, settings: fx && rate > 0 && rate !== rateOf(d.settings, x.currency) ? withRate(d.settings, x.currency!, rate, 'manual') : d.settings, accounts: a ? d.accounts.map((z) => (z.id === y.id ? y : z)) : [...d.accounts, y] })); onClose(); }}>Save</button>
       </div>
     </Modal>
   );
@@ -601,7 +638,7 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
               <td className="small muted hide-m">{ageLabel(a.opened)}</td>
               <td className="r small" style={{ whiteSpace: 'nowrap' }}>{a.interestRate != null ? `${a.interestRate}%` : <span className="muted">—</span>}</td>
               <td className="small hide-m" style={{ whiteSpace: 'nowrap' }}>{a.tenorMonths || a.maturity ? <>{a.tenorMonths ? fmtTenor(a.tenorMonths) : ''}{a.maturity && <span className="muted"> {a.tenorMonths ? '· ' : ''}{maturityLabel(a.maturity).split(' · ')[0]}</span>}</> : <span className="muted">—</span>}</td>
-              <td className={`r ${a.kind === 'debt' ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><Bal a={a} block /></td>
+              <td className={`r ${a.kind === 'debt' ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><Bal a={a} s={data.settings} block /></td>
               <td className={`r small ${deltaTone(chg(a).last?.pct, a.kind === 'debt')}`} data-col="dlast" style={{ whiteSpace: 'nowrap' }} title={chg(a).last ? `${money(chg(a).last!.abs)} since ${fmtDate(chg(a).last!.from)}` : undefined}>{deltaText(chg(a).last?.pct) || <span className="muted">—</span>}</td>
               <td className={`r small hide-m ${deltaTone(chg(a).mom?.pct, a.kind === 'debt')}`} data-col="dmom" style={{ whiteSpace: 'nowrap' }} title={chg(a).mom ? `${money(chg(a).mom!.abs)} since ${fmtDate(chg(a).mom!.from)}` : undefined}>{deltaText(chg(a).mom?.pct) || <span className="muted">—</span>}</td>
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}>{a.updatedAt ? fmtDate(a.updatedAt) : '—'}</td>

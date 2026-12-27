@@ -1,5 +1,6 @@
 import type { Update } from '../lib/store';
-import { isFx, parseFxAmount, toIdr } from '../lib/fx';
+import { isFx, parseFxAmount } from '../lib/fx';
+import { withFxCost } from '../lib/fxCost';
 import { fmtNo } from '../lib/accountNo';
 import { useMemo, useState } from 'react';
 import { CalendarClock, Check, RefreshCw, ScanLine, Plus, Upload } from 'lucide-react';
@@ -84,7 +85,7 @@ export function MonthlyUpdateModal({ data, update, onClose, go, onScan, onImport
                 <div className="small muted">{a.needsBalance && !touched.has(a.id) ? <span className="pill warn">balance not entered</span> : <>Last updated {a.updatedAt ? fmtDate(a.updatedAt) : 'never'}{bal[a.id] !== a.balance ? ` · was ${money(a.balance)}` : ''}</>}</div>
               </div>
               <div style={{ width: 190 }}>{isFx(a)
-                ? <><div className="row" style={{ gap: 4, alignItems: 'center' }}><span className="ccy-tag">{a.currency}</span><input className="input" inputMode="decimal" aria-label={`${a.name} in ${a.currency}`} defaultValue={a.fxBalance ?? ''} placeholder="0.00" onChange={(e) => { const v = parseFxAmount(e.target.value); setFxv((f) => ({ ...f, [a.id]: v })); setBal((b) => ({ ...b, [a.id]: toIdr(data.settings, a.currency, v) })); setTouched((s) => new Set(s).add(a.id)); }} /></div>
+                ? <><div className="row" style={{ gap: 4, alignItems: 'center' }}><span className="ccy-tag">{a.currency}</span><input className="input" inputMode="decimal" aria-label={`${a.name} in ${a.currency}`} defaultValue={a.fxBalance ?? ''} placeholder="0.00" onChange={(e) => { const v = parseFxAmount(e.target.value); setFxv((f) => ({ ...f, [a.id]: v })); setBal((b) => ({ ...b, [a.id]: withFxCost(a, { ...a, fxBalance: v, needsBalance: undefined }, data.settings).balance })); setTouched((s) => new Set(s).add(a.id)); }} /></div>
                     <div className="small muted" style={{ textAlign: 'right' }}>≈ {money(bal[a.id] ?? 0)}</div></>
                 : <MoneyInput value={bal[a.id] ?? 0} onChange={(n) => { setBal((b) => ({ ...b, [a.id]: n })); setTouched((s) => new Set(s).add(a.id)); }} />}</div>
             </div>

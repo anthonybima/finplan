@@ -6,7 +6,7 @@
  */
 import type { Account, AccountKind, AppData, LoanInfo, Txn } from './types';
 import { today } from './format';
-import { isFx, nativeAmount, toIdr } from './fx';
+import { idrValue, isFx, nativeAmount, toIdr } from './fx';
 import { uid } from './store';
 
 export type Direction = LoanInfo['direction'];
@@ -98,7 +98,8 @@ export function recordPayment(d: AppData, id: string, p: PaymentInput): AppData 
   const dir = directionOf(a), left = Math.max(0, nativeAmount(a) - p.amount);
   const pay = { id: uid(), date: p.date, amount: p.amount, ...(p.note?.trim() ? { note: p.note.trim() } : {}) };
   const loan: LoanInfo = { ...(a.loan ?? { direction: dir, counterparty: '' }), direction: dir, payments: [...(a.loan?.payments || []), pay] };
-  const next: Account = { ...a, loan, updatedAt: today(), balance: isFx(a) ? toIdr(d.settings, a.currency, left) : left, ...(isFx(a) ? { fxBalance: left } : {}) };
+  const next: Account = { ...a, loan, updatedAt: today(), balance: left, ...(isFx(a) ? { fxBalance: left } : {}) };
+  next.balance = isFx(a) ? idrValue(next, d.settings) : left;
   delete next.needsBalance;
   let txns = d.txns;
   if (p.txn?.account) {

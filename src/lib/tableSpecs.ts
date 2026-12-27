@@ -11,7 +11,8 @@ import { groupOf } from './institutions';
 import { KIND_LABEL } from './accountKinds';
 import { ASSUMPTIONS } from './risk';
 import { SOURCE_LABEL, costIDR, valueIDR } from './holdings';
-import { isFx, rateInfo, usedCurrencies, exposure, ccyInfo } from './fx';
+import { isFx, rateInfo, rateOf, fxGain, usedCurrencies, exposure, ccyInfo } from './fx';
+import { fxSummary } from './fxCost';
 import { loansOf } from './loans';
 import { FREQ, perYear, typeLabel, type Policy } from './insurance';
 import { MAIN, ownerOf, portfolioList, portfolioOf } from './portfolios';
@@ -33,14 +34,15 @@ export function accountsSpec(d: AppData, ids: Ids, pf = 'all', all = d.accounts)
   const list = pick(all, ids), pfs = portfolioList(d.settings);
   return {
     title: 'Accounts', subtitle: `${pfNameOf(d, pf)} · ${sub(ids, list.length, String(all.length))}`, filename: file('accounts', pfNameOf(d, pf)),
-    columns: [T('name', 'Account', 28), T('group', 'Bank / app'), T('kind', 'Type'), T('owner', 'Owner'), T('portfolio', 'Portfolio'), T('ref', 'Account no.'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('balance', 'Balance (Rp)'), { key: 'rate', label: 'Interest', type: 'percent' }, { key: 'opened', label: 'Since' }, { key: 'maturity', label: 'Maturity', type: 'date' }, { key: 'dlast', label: 'Δ last update', type: 'percent' }, { key: 'dmom', label: 'Δ MoM', type: 'percent' }, { key: 'updated', label: 'Updated', type: 'date' }],
+    columns: [T('name', 'Account', 28), T('group', 'Bank / app'), T('kind', 'Type'), T('owner', 'Owner'), T('portfolio', 'Portfolio'), T('ref', 'Account no.'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('balance', 'Balance (Rp)'), { key: 'avgRate', label: 'Avg rate', type: 'number' }, { key: 'liveRate', label: 'Live rate', type: 'number' }, M('fxGain', 'FX gain (Rp)'), { key: 'rate', label: 'Interest', type: 'percent' }, { key: 'opened', label: 'Since' }, { key: 'maturity', label: 'Maturity', type: 'date' }, { key: 'dlast', label: 'Δ last update', type: 'percent' }, { key: 'dmom', label: 'Δ MoM', type: 'percent' }, { key: 'updated', label: 'Updated', type: 'date' }],
     rows: list.map((a) => ({ ...(({ last, mom }) => ({ dlast: last?.pct ?? null, dmom: mom?.pct ?? null }))(accountChange(a)),
       name: a.name, group: groupOf(a) === 'Other' ? '' : groupOf(a), kind: KIND_LABEL[a.kind] + (a.assetClass && a.kind !== 'debt' ? ` · ${short(a.assetClass)}` : ''), owner: ownerOf(a, d.settings),
       portfolio: pfs.find((p) => p.id === portfolioOf(a))?.name || 'Personal', ref: a.ref || refOf(a.accountNo) || '', currency: a.currency || 'IDR',
       native: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * (isFx(a) ? a.fxBalance ?? 0 : a.balance), balance: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * a.balance,
+      avgRate: isFx(a) ? a.avgRate ?? null : null, liveRate: isFx(a) ? rateOf(d.settings, a.currency) : null, fxGain: fxGain(a, d.settings)?.abs ?? null,
       rate: a.interestRate != null ? a.interestRate / 100 : null, opened: a.opened?.slice(0, 4) || '', maturity: a.maturity, updated: a.updatedAt,
     })),
-    totals: { balance: 'sum' },
+    totals: { balance: 'sum', fxGain: 'sum' },
   };
 }
 
@@ -126,12 +128,12 @@ export function yearSpec(d: AppData): ExportSpec {
 
 /** Portfolio by currency. */
 export function currencySpec(d: AppData): ExportSpec {
-  const rows = exposure(d, valueIDR);
+  const rows = exposure(d, valueIDR), fx = new Map(fxSummary(d).map((r) => [r.code, r]));
   return {
     title: 'Portfolio by currency', subtitle: `USD/IDR ${d.settings.usdIdr}`, filename: file('by-currency'),
-    columns: [T('code', 'Currency'), T('label', 'Name'), { key: 'count', label: 'Items', type: 'number' }, { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('net', 'In rupiah (Rp)'), { key: 'usd', label: 'In US$', type: 'number' }, { key: 'share', label: 'Share of assets', type: 'percent' }],
-    rows: rows.map((r) => ({ code: r.code, label: ccyInfo(r.code)?.label || r.code, count: r.count, native: r.code === 'IDR' ? null : r.native, net: r.netIdr, usd: r.netUsd, share: r.share })),
-    totals: { count: 'sum', net: 'sum', usd: 'sum' },
+    columns: [T('code', 'Currency'), T('label', 'Name'), { key: 'count', label: 'Items', type: 'number' }, { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('net', 'In rupiah (Rp)'), { key: 'usd', label: 'In US$', type: 'number' }, { key: 'share', label: 'Share of assets', type: 'percent' }, { key: 'avgRate', label: 'Avg rate', type: 'number' }, { key: 'liveRate', label: 'Live rate', type: 'number' }, M('fxGain', 'FX gain (Rp)')],
+    rows: rows.map((r) => ({ avgRate: fx.get(r.code)?.avgRate ?? null, liveRate: fx.get(r.code)?.liveRate ?? null, fxGain: fx.get(r.code)?.gain ?? null, code: r.code, label: ccyInfo(r.code)?.label || r.code, count: r.count, native: r.code === 'IDR' ? null : r.native, net: r.netIdr, usd: r.netUsd, share: r.share })),
+    totals: { count: 'sum', net: 'sum', usd: 'sum', fxGain: 'sum' },
   };
 }
 

@@ -7,7 +7,7 @@ import type { Account, AppData, SptBukti, SptInput, Taxpayer } from './types';
 import { ownerOf, accountsOfOwner, mainOwner, ownerList } from './portfolios';
 import { groupOf } from './institutions';
 import { bondInfo } from './bonds';
-import { rateOf, fmtFx, isFx, fmtRate } from './fx';
+import { rateOf, fmtFx, isFx, fmtRate, liveIdr } from './fx';
 import { refOf } from './accountNo';
 import { monthKey, today } from './format';
 import { yearOf } from './wealthYears';
@@ -133,7 +133,8 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     if (y && y > year) { later.push(label); continue; } // bought / taken after the tax year
     // value on 31 Dec: a value you typed, else the last history reading on or before that day, else today's balance
     const has = typed[a.id] != null, point = has ? undefined : a.history?.filter((p) => p.d <= `${year}-12-31`).pop();
-    const value = Math.round(has ? typed[a.id] : point ? point.v : a.balance);
+    // foreign currency: always the market value (units × the rate of that day / today), never the average-rate valuation
+    const value = Math.round(has ? typed[a.id] : !point ? liveIdr(a, s) : isFx(a) && point.fx != null && point.r ? point.fx * point.r : point.v);
     if (a.needsBalance && !has && !point && !a.balance) noBalance.push(label);
     if (value <= 0 && (point || !a.needsBalance)) continue;
     const basis: Basis = has ? '31des' : point ? 'riwayat' : 'saatIni';
@@ -143,6 +144,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     const fxAmount = point ? point.fx : a.fxBalance ?? 0;
     const fx = isFx(a) ? `mata uang ${a.currency}${has || fxAmount == null ? '' : ` ${fmtFx(fxAmount, a.currency)}${point ? '' : ` × kurs Rp ${fmtRate(rateOf(s, a.currency))}`}`}` : '';
     const note = [`Pemilik: ${ownerOf(a, s)}`, a.kind === 'receivable' && counterpartyOf(a) ? `Debitur: ${counterpartyOf(a)}` : '', fx,
+      isFx(a) && a.avgRate ? `kurs rata-rata Rp ${fmtRate(a.avgRate)}` : '',
       basis === 'saatIni' ? 'saldo saat ini (bukan per 31 Des)' : point ? `saldo riwayat ${point.d}` : ''].filter(Boolean).join('; ');
     const cost = costFor(d, year, a.id), tahun = a.opened?.slice(0, 4) || cost?.tahun || '';
     targets.push({ id: a.id, kode: c.code, nama: label, ref: a.ref || refOf(a.accountNo), currency: a.currency, debt });
@@ -153,8 +155,10 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     } else {
       if (g) guessed.push(label);
       // cost: typed or carried; cash at its balance (face value); synced positions from their average price
-      const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
-      const nilaiPerolehan = kas ? value : typedCost || sc;
+      // foreign currency with an average rate: nilai perolehan = units × kurs rata-rata
+      const fxCost = isFx(a) && a.avgRate && fxAmount != null ? Math.round(fxAmount * a.avgRate) : 0;
+      const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !fxCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
+      const nilaiPerolehan = fxCost ? typedCost || fxCost : kas ? value : typedCost || sc;
       if (!nilaiPerolehan) noCost.push(label);
       harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, basis, ...(sc ? { estimasiPerolehan: true } : {}) });
     }

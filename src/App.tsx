@@ -102,7 +102,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   useEffect(() => { getDevice().then((i) => setThisDev({ id: i.id, short: i.short, browser: i.browser, os: i.os, platform: i.platform })).catch(() => {}); }, []);
   useEffect(() => { if (data && thisDev && registerDevice(data, thisDev)) update((d) => registerDevice(d, thisDev) ?? d); }, [!!data, thisDev, data?.devices]);
   // foreign-currency accounts: keep their rupiah value in step with the rates (USD/IDR, SGD/IDR…)
-  useEffect(() => { if (data && revalueFx(data) !== data) update((d) => revalueFx(d)); }, [data?.settings.usdIdr, data?.settings.fxRates, data?.accounts]);
+  useEffect(() => { if (data && revalueFx(data) !== data) update((d) => revalueFx(d)); }, [data?.settings.usdIdr, data?.settings.fxRates, data?.settings.fxValuation, data?.accounts]);
   // first load of a new month: a month-end snapshot of the last one, rebuilt from the balance histories
   useEffect(() => { if (data && autoMonthSnapshot(data) !== data) update(autoMonthSnapshot); }, [!!data]);
   // income split: every new income transaction gets a draft (and a deleted one loses it)

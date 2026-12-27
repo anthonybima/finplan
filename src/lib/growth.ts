@@ -30,7 +30,7 @@ export function valueAsOf(a: Account, date: string): number | null {
 /** Totals on every date where any account in scope was read; each account carries its last known value forward. */
 export function portfolioSeries(d: AppData, pid = 'all', owner?: string): SeriesPoint[] {
   const list = scopeData(d, pid, owner).accounts.filter((a) => a.history?.length);
-  const dates = [...new Set(list.flatMap((a) => a.history!.map((p) => p.d)))].sort();
+  const dates = [...new Set(list.flatMap((a) => a.history!.filter((p) => !p.ro).map((p) => p.d)))].sort();
   const idx = list.map(() => -1), val = list.map(() => 0);
   return dates.map((date) => {
     let total = 0;
@@ -78,7 +78,7 @@ export function uploadList(d: AppData, pid = 'all', owner?: string): UploadRow[]
 
 /** One account: change since its previous reading, and against the previous month-end. */
 export function accountChange(a: Account, asOf = today()): { last: Change | null; mom: Change | null } {
-  const h = a.history || [], z = h[h.length - 1];
+  const h = (a.history || []).filter((p) => !p.ro), z = h[h.length - 1];
   if (!z) return { last: null, mom: null };
   const p = h[h.length - 2], mEnd = h.filter((x) => x.d <= endOfMonth(prevMonth(monthKey(asOf)))).pop();
   const ch = (b: { d: string; v: number }): Change => ({ abs: z.v - b.v, pct: ratio(z.v - b.v, b.v), from: b.d, to: z.d });

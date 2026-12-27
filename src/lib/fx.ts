@@ -1,7 +1,7 @@
 /**
  * Foreign-currency accounts (Mandiri USD, Rekening SGD…): the account keeps its amount in its own currency
- * (`fxBalance`, `currency`) and `balance` holds the rupiah value at the current rate, so every total, chart and
- * risk number stays in IDR. When a rate changes, `revalueFx` recomputes the rupiah values.
+ * (`fxBalance`, `currency`) and `balance` holds the rupiah value under the chosen valuation (`idrValue`: average
+ * acquisition rate or live rate), so every total, chart and risk number stays in IDR. `revalueFx` recomputes it.
  * USD uses the app's USD/IDR rate (settings.usdIdr); other currencies live in settings.fxRates.
  */
 import type { Account, AppData, Settings } from './types';
@@ -50,12 +50,25 @@ export function withRate(s: Settings, ccy: string, rate: number, src: RateSrc): 
 export const nativeAmount = (a: Account) => (isFx(a) ? a.fxBalance ?? 0 : a.balance);
 export const toIdr = (s: Settings, ccy: string | undefined, amount: number) => Math.round(amount * rateOf(s, ccy));
 
+/** The rate an account is valued at: its average rate (kurs rata-rata) unless 'live' is chosen or no average is known. */
+export const valuationRate = (a: Account, s: Settings) => ((a.valuation ?? s.fxValuation ?? 'average') === 'average' && a.avgRate! > 0 ? a.avgRate! : rateOf(s, a.currency));
+/** Rupiah value of an account = fxBalance × valuationRate (rupiah accounts: `balance`). */
+export const idrValue = (a: Account, s: Settings) => (isFx(a) && a.fxBalance != null ? Math.round(a.fxBalance * valuationRate(a, s)) : a.balance);
+/** Market value = fxBalance × live rate. */
+export const liveIdr = (a: Account, s: Settings) => (isFx(a) && a.fxBalance != null ? toIdr(s, a.currency, a.fxBalance) : a.balance);
+/** Unrealised FX gain in rupiah = fxBalance × (live − average), negated for debts; pct = (live − average) / average. */
+export function fxGain(a: Account, s: Settings): { abs: number; pct: number } | null {
+  if (!isFx(a) || a.fxBalance == null || !(a.avgRate! > 0) || a.needsBalance) return null;
+  const sign = a.kind === 'debt' ? -1 : 1, live = rateOf(s, a.currency);
+  return { abs: sign * (Math.round(a.fxBalance * live) - Math.round(a.fxBalance * a.avgRate!)), pct: sign * (live / a.avgRate! - 1) };
+}
+
 /** Recompute the rupiah value of every foreign-currency account. Same object back when nothing changed. */
 export function revalueFx(d: AppData): AppData {
   let changed = false;
   const accounts = d.accounts.map((a) => {
     if (!isFx(a) || a.fxBalance == null) return a;
-    const idr = toIdr(d.settings, a.currency, a.fxBalance);
+    const idr = idrValue(a, d.settings);
     if (idr === a.balance) return a;
     changed = true; return { ...a, balance: idr };
   });

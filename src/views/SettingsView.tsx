@@ -1,4 +1,5 @@
 import { PageHeader } from '../components/layout';
+import { FxValuationToggle } from '../components/FxValuation';
 import { DemoBanner } from '../components/DemoBanner';
 import { useState } from 'react';
 import { Download, Trash2, Plus, BellRing, CalendarPlus } from 'lucide-react';
@@ -39,6 +40,7 @@ export default function SettingsView({ data, update, onReset, session, onSignOut
       <div className="mt" />
       <div className="grid g2">
         <Card title="Preferences">
+          <div style={{ marginBottom: 10 }}><FxValuationToggle data={data} update={update} /></div>
           <div className="form">
             <Field label="Your name"><input className="input" value={s.name} onChange={(e) => set({ name: e.target.value })} /></Field>
             <Field label="Currency"><select className="input" value={s.currency} onChange={(e) => { const c = CURRENCIES.find((x) => x[0] === e.target.value)!; set({ currency: c[0], locale: c[1] }); }}>

@@ -28,7 +28,8 @@ export interface LoanInfo {
 
 /** One balance reading of an account (lib/growth.ts records them in the data update, one per day at most). `v` = rupiah balance (debt: positive), `fx` = balance in the account currency. */
 export type HistorySrc = 'manual' | 'import' | 'statement' | 'sync' | 'update';
-export interface BalancePoint { d: string; v: number; fx?: number; src?: HistorySrc }
+export interface BalancePoint { d: string; v: number; fx?: number; r?: number; ro?: boolean; src?: HistorySrc } // r = live rate that day; ro = only the rate moved (not an upload)
+export type FxValuation = 'live' | 'average';
 
 export interface Account {
   id: string;
@@ -43,7 +44,10 @@ export interface Account {
   opened?: string; // year the account was opened / asset bought: "2019" (or "2019-03")
   group?: string;  // bank / app / insurer, e.g. "Mayapada": accounts are grouped by it in Portfolio
   currency?: string;    // account currency (ISO, e.g. USD, SGD); absent / IDR = rupiah
-  fxBalance?: number;   // amount in that currency; `balance` is its rupiah value at the current rate (lib/fx.ts)
+  fxBalance?: number;   // amount in that currency; `balance` is its rupiah value under the chosen valuation (lib/fx.ts idrValue)
+  avgRate?: number;     // rupiah per 1 unit of `currency`: the average acquisition rate (kurs rata-rata, lib/fxCost.ts)
+  avgRateAuto?: boolean; // false = typed by hand; otherwise maintained from balance changes
+  valuation?: FxValuation; // overrides settings.fxValuation for this account
   maturity?: string;    // maturity date (bonds, time deposits), YYYY-MM-DD
   tenorMonths?: number; // duration / term (jangka waktu) of a deposit, bond or loan, in months
   accountNo?: string; // full account number (encrypted on the device and in sync; never sent to Claude)
@@ -184,6 +188,7 @@ export interface Settings {
   rules: CategoryRule[];
   monthlyIncomeTarget?: number;
   usdIdr: number;
+  fxValuation?: FxValuation; // value foreign-currency accounts at; missing = 'average' (live when an account has no average)
   usdIdrAt?: string;
   portfolios?: { id: string; name: string; color?: string }[]; // user-defined portfolios; 'main' (Personal) always exists
   incomeSplit?: IncomeShare[]; // how income is split across portfolios (pct sums to 100)

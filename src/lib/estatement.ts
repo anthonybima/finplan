@@ -17,7 +17,7 @@ export interface StDetection {
 /** One account listed in a statement (consolidated list, deposit table, card / loan / fund section). `accountNo` = digits; only 4 digits when read by Claude. */
 export interface StAccount {
   accountNo: string; kind: AccKind; product?: string; branch?: string; currency: string; balance: number; openingAmount?: number; rate?: number;
-  tenorMonths?: number; issued?: string; maturity?: string; lastRenewal?: string; autoRenew?: boolean; holder?: string;
+  avgRate?: number; tenorMonths?: number; issued?: string; maturity?: string; lastRenewal?: string; autoRenew?: boolean; holder?: string;
 }
 export interface StRow { date: string; description: string; amount: number; direction: 'in' | 'out'; balance?: number }
 
@@ -357,7 +357,7 @@ export const maskNumbers = (s: string) => s.replace(/(?<![\d.,])\d(?:[ -]?\d){9,
 export function aiPrompt(lines: string[]): string {
   const text = maskNumbers(lines.filter((l) => l !== PAGE).join('\n')).slice(0, 90000);
   return `Extract the transactions and the accounts listed (a consolidated statement lists several accounts, time deposits with rate, tenor and dates; balance = current amount in the account's own currency) from this Indonesian bank / credit-card statement text. Reply with ONLY strict JSON, no prose:
-{"bank": string, "kind": "savings|credit_card|broker|fund|consolidated|unknown", "accountNoLast4": string, "currency": "IDR", "period": {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}, "opening": number|null, "closing": number|null, "rows": [{"date": "YYYY-MM-DD", "description": string, "amount": number, "direction": "in|out"}], "accounts": [{"accountNoLast4": string, "kind": "savings|current|time_deposit|credit_card|investment|loan", "product": string|null, "branch": string|null, "currency": "ISO code", "balance": number, "openingAmount": number|null, "rate": number|null, "tenorMonths": number|null, "issued": "YYYY-MM-DD"|null, "lastRenewal": "YYYY-MM-DD"|null, "maturity": "YYYY-MM-DD"|null, "autoRenew": boolean|null}]}
+{"bank": string, "kind": "savings|credit_card|broker|fund|consolidated|unknown", "accountNoLast4": string, "currency": "IDR", "period": {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}, "opening": number|null, "closing": number|null, "rows": [{"date": "YYYY-MM-DD", "description": string, "amount": number, "direction": "in|out"}], "accounts": [{"accountNoLast4": string, "kind": "savings|current|time_deposit|credit_card|investment|loan", "product": string|null, "branch": string|null, "currency": "ISO code", "balance": number, "openingAmount": number|null, "rate": number|null, "avgRate": number|null (only if the statement shows an average exchange rate / kurs rata-rata), "tenorMonths": number|null, "issued": "YYYY-MM-DD"|null, "lastRenewal": "YYYY-MM-DD"|null, "maturity": "YYYY-MM-DD"|null, "autoRenew": boolean|null}]}
 Rules: amount is positive, plain number (1.234.567,89 and 1,234,567.89 both mean 1234567.89). direction "in" = money into the account (credit, CR, K); "out" = debit, DB, D. For a credit card, purchases are "out" and payments/refunds are "in", opening/closing are the outstanding amounts. Skip headers, footers, totals and balance lines. Use the statement period to fill missing years. Dates are DD/MM/YY unless stated. Use [] for rows or accounts that are not there. Do not invent rows or accounts.
 """
 ${text}
@@ -379,7 +379,7 @@ export function fromAI(raw: any): { det: StDetection; rows: StRow[]; accounts: S
     const bal = n(a?.balance), no = String(a?.accountNoLast4 ?? a?.accountNo ?? '').replace(/\D/g, '').slice(-4); // only the last 4 digits ever come back from Claude
     if (bal == null || !isFinite(bal) || no.length < 4) return null;
     const rate = n(a?.rate), tenor = n(a?.tenorMonths), open = n(a?.openingAmount);
-    return { accountNo: no, kind: ['savings', 'current', 'time_deposit', 'credit_card', 'investment', 'loan'].includes(a?.kind) ? a.kind : 'unknown', currency: String(a?.currency || 'IDR').toUpperCase().slice(0, 3), balance: Math.abs(bal),
+    return { accountNo: no, kind: ['savings', 'current', 'time_deposit', 'credit_card', 'investment', 'loan'].includes(a?.kind) ? a.kind : 'unknown', currency: String(a?.currency || 'IDR').toUpperCase().slice(0, 3), balance: Math.abs(bal), ...(Number(a?.avgRate) > 0 ? { avgRate: Number(a.avgRate) } : {}),
       ...(a?.product ? { product: String(a.product) } : {}), ...(a?.branch ? { branch: String(a.branch) } : {}), ...(open != null && isFinite(open) ? { openingAmount: open } : {}), ...(rate != null && isFinite(rate) ? { rate } : {}),
       ...(tenor != null && isFinite(tenor) ? { tenorMonths: tenor } : {}), ...(day(a?.issued) ? { issued: day(a.issued) } : {}), ...(day(a?.lastRenewal) ? { lastRenewal: day(a.lastRenewal) } : {}), ...(day(a?.maturity) ? { maturity: day(a.maturity) } : {}), ...(typeof a?.autoRenew === 'boolean' ? { autoRenew: a.autoRenew } : {}) };
   }).filter(Boolean) as StAccount[];

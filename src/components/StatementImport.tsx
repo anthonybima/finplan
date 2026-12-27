@@ -116,7 +116,7 @@ export default function StatementImport({ data, update, onClose, portfolio = 'al
         }
         for (const r of i.accts.filter((x) => x.inc)) {
           const k = ACC_KINDS[r.kind], a = r.a;
-          ({ d } = upsertAccount(d, { id: r.account || undefined, name: r.name.trim() || defaultAccountName(a, det.bank), kind: k.kind, assetClass: k.assetClass, retype: true, currency: a.currency, amount: a.balance, asOf, accountNo: a.accountNo,
+          ({ d } = upsertAccount(d, { id: r.account || undefined, name: r.name.trim() || defaultAccountName(a, det.bank), kind: k.kind, assetClass: k.assetClass, retype: true, currency: a.currency, amount: a.balance, avgRate: a.avgRate, asOf, accountNo: a.accountNo,
             group: r.group.trim() || undefined, owner: r.owner.trim() || undefined, portfolio: portfolio !== 'all' && portfolio !== MAIN ? portfolio : undefined, interestRate: a.rate, tenorMonths: a.tenorMonths, maturity: a.maturity, opened: a.issued?.slice(0, 4) }));
         }
         d = syncAccounts(d);

@@ -6,7 +6,7 @@ import type { Account, AccountKind, AppData, AssetClass } from './types';
 import { last4, type AccKind, type StAccount } from './estatement';
 import { cleanNo, refOf } from './accountNo';
 import { groupOf } from './institutions';
-import { toIdr } from './fx';
+import { idrValue, isFx } from './fx';
 import { fmtTenor } from './tenor';
 import { uid } from './store';
 
@@ -32,6 +32,7 @@ export const defaultAccountName = (a: StAccount, bank: string) => [bank !== 'Unk
 export interface AccountSpec {
   id?: string; name: string; kind: AccountKind; assetClass?: AssetClass; retype?: boolean; // retype: also change the kind of an existing account
   currency: string; amount?: number; asOf: string; // amount in `currency` (debts positive); undefined = leave / flag the balance
+  avgRate?: number; // optional rupiah per unit (kurs rata-rata) for foreign currencies
   accountNo?: string; group?: string; owner?: string; portfolio?: string; interestRate?: number; tenorMonths?: number; maturity?: string; opened?: string;
 }
 const defined = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== '')) as Partial<T>;
@@ -39,15 +40,15 @@ const defined = <T extends object>(o: T) => Object.fromEntries(Object.entries(o)
 /** Create the account, or update `id`: balance (+ fx amount), deposit terms, group, owner; fills a missing account number. */
 export function upsertAccount(d: AppData, s: AccountSpec): { d: AppData; id: string } {
   const ccy = (s.currency || 'IDR').toUpperCase(), fx = ccy !== 'IDR', has = s.amount != null;
-  const bal = has ? (fx ? toIdr(d.settings, ccy, s.amount!) : s.amount!) : undefined;
+  const valued = (a: Account): Account => (has && isFx(a) ? { ...a, balance: idrValue(a, d.settings) } : a);
   const no = cleanNo(s.accountNo || ''), numbers = /^\d{6,}$/.test(no) ? { accountNo: no, ref: refOf(no) } : last4(no) ? { ref: `···${last4(no)}` } : {};
   const terms = defined({ interestRate: s.interestRate, tenorMonths: s.tenorMonths, maturity: s.maturity, opened: s.opened, group: s.group, owner: s.owner });
-  const money = has ? { balance: bal!, updatedAt: s.asOf, needsBalance: undefined, ...(fx ? { currency: ccy, fxBalance: s.amount } : {}) } : {};
+  const money = { ...(has ? { balance: s.amount!, updatedAt: s.asOf, needsBalance: undefined, ...(fx ? { currency: ccy, fxBalance: s.amount } : {}) } : {}), ...(fx && s.avgRate! > 0 ? { avgRate: s.avgRate, avgRateAuto: false } : {}) };
   if (s.id && d.accounts.some((a) => a.id === s.id)) {
-    return { id: s.id, d: { ...d, accounts: d.accounts.map((a) => (a.id !== s.id ? a : { ...a, ...terms, ...money, ...(s.retype ? { kind: s.kind, assetClass: s.assetClass } : {}), ...(a.accountNo ? {} : numbers) })) } };
+    return { id: s.id, d: { ...d, accounts: d.accounts.map((a) => (a.id !== s.id ? a : valued({ ...a, ...terms, ...money, ...(s.retype ? { kind: s.kind, assetClass: s.assetClass } : {}), ...(a.accountNo ? {} : numbers) }))) } };
   }
   const id = uid();
   const acc: Account = { id, name: s.name, kind: s.kind, balance: 0, updatedAt: '', ...(s.assetClass ? { assetClass: s.assetClass } : {}), ...terms, ...numbers, ...money,
     ...(s.portfolio ? { portfolio: s.portfolio } : {}), ...(fx ? { currency: ccy, fxBalance: s.amount ?? 0 } : {}), ...(has ? {} : { needsBalance: true }) };
-  return { id, d: { ...d, accounts: [...d.accounts, acc] } };
+  return { id, d: { ...d, accounts: [...d.accounts, valued(acc)] } };
 }
