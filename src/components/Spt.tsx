@@ -94,7 +94,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
 
   return (
     <Card title={<><FileText size={17} style={{ verticalAlign: -3 }} /> SPT Tahunan PPh Orang Pribadi</>} className="mt">
-      <div className="small" style={{ background: 'var(--warn-bg, #fef3c7)', padding: '6px 10px', borderRadius: 8 }}><b>{DISCLAIMER}.</b> {CODE_NOTE}</div>
+      <div className="small" role="note" style={{ background: 'var(--warn-soft)', color: 'var(--ink)', borderLeft: '3px solid var(--warn)', padding: '6px 10px', borderRadius: 8 }}><b>{DISCLAIMER}.</b> {CODE_NOTE}</div>
       <datalist id="spt-owners">{owners.map((o) => <option key={o} value={o} />)}</datalist>
       <div className="form mt-s">
         <Field label="Tahun pajak"><select className="input" aria-label="Tahun pajak" value={year} onChange={(e) => setYear(Number(e.target.value))}>
