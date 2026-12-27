@@ -1,3 +1,5 @@
+import { Empty, PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useMemo, useRef, useState } from 'react';
 import { useIntent } from '../lib/intent';
 import { Camera, Download, FileText, FileUp, Plus, Search, Trash2, ArrowDownLeft, ArrowUpRight, Repeat } from 'lucide-react';
@@ -53,26 +55,24 @@ export default function Transactions({ data, update }: ViewProps) {
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>Transactions</h1><div className="sub">{data.txns.length} records · import from bank / e-wallet apps, scan a receipt or add manually</div></div>
-        <div className="row">
-          <button className="btn" onClick={() => setScan(true)}><Camera size={16} /> Scan receipt</button>
-          <button className="btn" onClick={() => setImporting(true)}><FileUp size={16} /> Import CSV / Excel</button>
-          <button className="btn" onClick={() => setStmt(true)}><FileText size={16} /> Import e-statement (PDF)</button>
-          <button className="btn hide-m" onClick={() => exportTxnsCSV(list, acct)}><Download size={16} /> Export</button>
-          <button className="btn primary" onClick={() => setEdit('new')}><Plus size={16} /> Add</button>
-        </div>
-      </div>
+      <PageHeader title="Transactions" sub={`${data.txns.length} records · import from bank / e-wallet apps, scan a receipt or add manually`}
+        actions={[
+          { label: 'Scan receipt', icon: <Camera size={20} />, fab: 'alt', onClick: () => setScan(true) },
+          { label: 'Import CSV / Excel', icon: <FileUp size={16} />, onClick: () => setImporting(true) },
+          { label: 'Import e-statement (PDF)', icon: <FileText size={16} />, onClick: () => setStmt(true) },
+          { label: 'Export', icon: <Download size={16} />, onClick: () => exportTxnsCSV(list, acct) },
+          { label: 'Add transaction', icon: <Plus size={18} />, primary: true, fab: 'main', onClick: () => setEdit('new') },
+        ]} />
       <Card>
-        <div className="row" style={{ marginBottom: 12 }}>
-          <div style={{ position: 'relative', flex: '1 1 220px' }}>
-            <Search size={16} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--muted)' }} />
-            <input className="input" style={{ paddingLeft: 32 }} placeholder="Search notes or category" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="row filters">
+          <div className="search">
+            <Search size={16} />
+            <input className="input" aria-label="Search transactions" placeholder="Search notes or category" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className="input" style={{ width: 'auto' }} value={month} onChange={(e) => setMonth(e.target.value)}>
+          <select className="input" aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)}>
             <option value="all">All months</option>{months.map((m) => <option key={m}>{m}</option>)}
           </select>
-          <select className="input" style={{ width: 'auto' }} value={cat} onChange={(e) => setCat(e.target.value)}>
+          <select className="input" aria-label="Category" value={cat} onChange={(e) => setCat(e.target.value)}>
             <option value="all">All categories</option>{cats.map((c) => <option key={c}>{c}</option>)}
           </select>
           <Seg value={type} onChange={setType} options={[{ v: 'all', l: 'All' }, { v: 'income', l: 'In' }, { v: 'expense', l: 'Out' }]} />
@@ -99,7 +99,7 @@ export default function Transactions({ data, update }: ViewProps) {
               <div className={`amt ${t.type === 'income' ? 'pos' : ''}`}>{t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}{money(t.amount)}</div>
             </div>
           ))}
-          {!list.length && <div className="empty">No transactions match. Import a statement or add one.</div>}
+          {!list.length && <Empty action={{ label: 'Add your first transaction', onClick: () => setEdit('new') }}>No transactions match. Import a statement or add one.</Empty>}
           {list.length > limit && <button className="btn mt" onClick={() => setLimit(limit + 200)}>Show more ({list.length - limit})</button>}
         </div>
         </SelScope>
@@ -209,11 +209,11 @@ export function ImportModal({ data, update, onClose, onDone }: { data: AppData; 
           </div>
           <h3 className="mt">Preview</h3>
           <div className="scroll-x" style={{ maxHeight: 260, overflowY: 'auto' }}>
-            <table><thead><tr><th>Date</th><th>Description</th><th>Category</th><th className="r">Amount</th></tr></thead>
+            <Table><thead><tr><th>Date</th><th>Description</th><th>Category</th><th className="r">Amount</th></tr></thead>
               <tbody>{preview?.txns.slice(0, 30).map((t) => (
                 <tr key={t.id}><td>{t.date}</td><td style={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.note}</td><td>{t.category}</td>
                   <td className={`r ${t.type === 'income' ? 'pos' : 'neg'}`}>{t.type === 'income' ? '+' : '−'}{money(t.amount)}</td></tr>
-              ))}</tbody></table>
+              ))}</tbody></Table>
           </div>
           <div className="row between mt">
             <div className="small muted">{result?.fresh.length ?? 0} new · {result?.duplicates ?? 0} duplicates skipped · {preview?.skipped ?? 0} rows unreadable</div>

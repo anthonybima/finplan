@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { AlertOctagon, AlertTriangle, CheckCircle2, Lightbulb, X } from 'lucide-react';
 import type { Advice } from '../lib/advice';
 
@@ -13,11 +13,14 @@ export function Card({ title, action, children, className = '' }: { title?: Reac
   );
 }
 
-export function Stat({ label, value, delta, tone, icon }: { label: string; value: ReactNode; delta?: ReactNode; tone?: 'pos' | 'neg'; icon?: ReactNode }) {
+/** `full`: the unshortened value of a compact one, shown on hover and after a tap. */
+export function Stat({ label, value, delta, tone, icon, full }: { label: string; value: ReactNode; delta?: ReactNode; tone?: 'pos' | 'neg'; icon?: ReactNode; full?: string }) {
+  const [show, setShow] = useState(false);
   return (
-    <div className="card stat">
+    <div className="card stat" title={full} onClick={full ? () => setShow((v) => !v) : undefined}>
       <div className="label">{icon}{label}</div>
       <div className="value">{value}</div>
+      {show && <div className="full-value">{full}</div>}
       {delta && <div className={`delta ${tone || 'muted'}`}>{delta}</div>}
     </div>
   );
@@ -34,10 +37,11 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   }, [onClose]);
+  const y = useRef(0);
   return (
     <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-label={title}>
-        <div className="modal-head"><h2>{title}</h2><button className="btn ghost sm" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
+        <div className="modal-head" onTouchStart={(e) => { y.current = e.touches[0].clientY; }} onTouchEnd={(e) => { if (e.changedTouches[0].clientY - y.current > 90) onClose(); }}><h2>{title}</h2><button className="btn ghost sm" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
         {children}
       </div>
     </div>

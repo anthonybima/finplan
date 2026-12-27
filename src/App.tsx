@@ -2,7 +2,7 @@ import { serverMode } from './lib/serverCloud';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
-  Activity, Search, Camera, Box,
+  Activity, Search, Box, PanelLeftClose, PanelLeftOpen, ChevronRight, RefreshCw,
 } from 'lucide-react';
 import { useAppData, type Update } from './lib/store';
 import type { Session } from './lib/auth';
@@ -33,6 +33,8 @@ import Dashboard from './views/Dashboard';
 import Skeleton from './components/Skeleton';
 import { LoadBoundary, preloadable } from './lib/preloadable';
 import { useViewMode } from './lib/viewMode';
+import { useBp, useCrumb } from './lib/layout';
+import { Menu as Dropdown, usePull } from './components/layout';
 import { PAGES, type Page } from './lib/pages';
 
 export type { Page };
@@ -71,6 +73,12 @@ function prefetchAll() {
 const NAV = PAGES.map((p) => ({ ...p, icon: ICON[p.id] }));
 const MOBILE: Page[] = ['home', 'markets', 'recap', 'wealth'];
 
+function useMediaQuery(q: string) {
+  const [on, setOn] = useState(() => matchMedia(q).matches);
+  useEffect(() => { const m = matchMedia(q), f = () => setOn(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [q]);
+  return on;
+}
+
 export interface AppProps { session: Session; initial: AppData | null; persist: (d: AppData | null) => void; onLock: () => void; onSignOut: () => void }
 
 export default function App({ session, initial, persist, onLock, onSignOut }: AppProps) {
@@ -79,6 +87,12 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   const [sheet, setSheet] = useState(false);
   const [quickAdd, setQuickAdd] = useState(false);
   const [spot, setSpot] = useState(false);
+  const bp = useBp(), crumb = useCrumb();
+  const [railPick, setRailPick] = useState(() => { try { return localStorage.getItem('finplan.rail'); } catch { return null; } });
+  const narrow = useMediaQuery('(max-width: 1279px)');
+  const rail = bp === 'tablet' || (railPick ? railPick === '1' : narrow);
+  const toggleRail = () => { const v = rail ? '0' : '1'; setRailPick(v); try { localStorage.setItem('finplan.rail', v); } catch { /* */ } };
+  const main = useRef<HTMLElement>(null);
 
   useEffect(() => { if (data) setLocale(data.settings.locale, data.settings.currency); }, [data?.settings.locale, data?.settings.currency]);
   useEffect(() => { window.scrollTo(0, 0); document.querySelector('.phone-scroll')?.scrollTo(0, 0); }, [page]);
@@ -206,6 +220,8 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     }).finally(() => { notifying.current = false; });
   }, [monthlyDue, rem?.month, now, data?.settings.monthlyUpdate]);
 
+  const pull = usePull(main, () => { if (dataRef.current) { toast('Refreshing prices…'); refreshLive(dataRef.current, update).then((r) => toast(liveSummary(r))).catch(() => toast('Prices are not reachable right now')); } }, bp === 'phone' && !!data);
+
   if (!data) return <><Welcome onStart={(d) => setData({ ...d, settings: { ...d.settings, name: d.settings.name || session.user.name } })} /><ToastHost /></>;
 
   const go = (p: Page) => { setPage(p); setSheet(false); };
@@ -262,49 +278,64 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   if (meRec?.status === 'pending') return <><DevicePending rec={meRec} onSignOut={onSignOut} /><ToastHost /></>;
   if (meRec?.status === 'removed') return null;
 
+  const dot = (id: Page) => (id === 'weekly' && weeklyDue ? 'Weekly review due' : (id === 'home' || id === 'wealth') && monthlyDue ? 'Monthly account update due' : '');
+  const here = NAV.find((n) => n.id === page)!;
+  const more = [...NAV].filter((n) => !MOBILE.includes(n.id));
   return (
-    <div className="app">
+    <div className={`app ${rail && bp !== 'phone' ? 'rail' : ''}`}>
       <aside className="sidebar">
-        <div className="logo"><Logo />FinPlan</div>
-        <div style={{ padding: '0 10px 10px' }}><button className="btn spot-btn" onClick={() => setSpot(true)} aria-label="Search" title="Search (⌘K / Ctrl+K, or /)"><Search size={15} /> Search <kbd>{SHORTCUT()}</kbd></button></div>
+        <div className="logo"><Logo /><span className="nl">FinPlan</span>
+          {bp === 'desktop' && <button className="btn ghost sm rail-toggle" onClick={toggleRail} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} title={rail ? 'Expand sidebar' : 'Collapse sidebar'}>{rail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</button>}</div>
+        <button className="btn spot-btn" onClick={() => setSpot(true)} aria-label="Search" title="Search (⌘K / Ctrl+K, or /)"><Search size={15} /><span className="nl">Search</span> <kbd className="nl">{SHORTCUT()}</kbd></button>
         {NAV.map((n) => (
-          <button key={n.id} className={`nav-btn ${page === n.id ? 'active' : ''}`} onClick={() => go(n.id)} {...warm(n.id)}>
-            <n.icon size={18} />{n.label}{n.id === 'weekly' && weeklyDue && <span className="dot" title="Weekly review due" />}{(n.id === 'home' || n.id === 'wealth') && monthlyDue && <span className="dot" title="Monthly account update due" />}
+          <button key={n.id} className={`nav-btn ${page === n.id ? 'active' : ''}`} aria-current={page === n.id ? 'page' : undefined} title={rail ? n.label : undefined} onClick={() => go(n.id)} {...warm(n.id)}>
+            <n.icon size={18} /><span className="nl">{n.label}</span>{dot(n.id) && <span className="dot" title={dot(n.id)} />}
           </button>
         ))}
-        <div style={{ marginTop: 18, padding: '0 10px' }}>
-          <button className="btn primary" style={{ width: '100%' }} onClick={() => setQuickAdd(true)} {...warm('txns')}><Plus size={16} /> Add transaction</button>
-        </div>
+        <button className="btn primary add-btn" onClick={() => setQuickAdd(true)} title={rail ? 'Add transaction' : undefined} {...warm('txns')}><Plus size={16} /><span className="nl">Add transaction</span></button>
         <div className="user-chip">
           <Avatar u={session.user} size={30} />
-          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.user.name}</div><div className="uc-sub">{serverMode() ? "☁ FinPlan server" : "🔒 Encrypted"}</div></div>
-          <button className="btn ghost sm" title="Lock" onClick={onLock}><Lock size={16} /></button>
-          <button className="btn ghost sm" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button>
+          <div className="uc-who nl"><div>{session.user.name}</div><div className="uc-sub">{serverMode() ? "☁ FinPlan server" : "🔒 Encrypted"}</div></div>
+          <button className="btn ghost sm" title="Lock" aria-label="Lock" onClick={onLock}><Lock size={16} /></button>
+          <button className="btn ghost sm" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={16} /></button>
         </div>
-        <div style={{ padding: '6px 10px 0' }}><SaveChip /></div>
+        <SaveChip />
       </aside>
 
-      <main>
-        <div className="sync-mobile"><button className="btn ghost sm" onClick={() => setSpot(true)} aria-label="Search" title="Search"><Search size={18} /></button><SaveChip /></div>
+      <main ref={main}>
+        {bp === 'phone' && (
+          <header className="topbar">
+            <div className="tb-title">{here.label}{crumb && page === 'wealth' && <span className="crumb"><ChevronRight size={14} />{crumb}</span>}</div>
+            <SaveChip />
+            <button className="btn ghost icon-btn" onClick={() => setSpot(true)} aria-label="Search" title="Search"><Search size={20} /></button>
+            <Dropdown label="Account menu" btn="btn ghost icon-btn" trigger={<Avatar u={session.user} size={28} />}>
+              <button onClick={() => go('txns')}><ArrowLeftRight size={16} /> Transactions</button>
+              <button onClick={() => go('settings')}><Cog size={16} /> Settings</button>
+              {viewMode === 'phone' && <button onClick={() => setViewMode('auto')}><Monitor size={16} /> Desktop view</button>}
+              <button onClick={onLock}><Lock size={16} /> Lock</button>
+              <button onClick={onSignOut}><LogOut size={16} /> Sign out</button>
+            </Dropdown>
+          </header>
+        )}
+        {pull > 0 && <div className="pull" style={{ opacity: pull, transform: `translate(-50%, ${pull * 24}px) rotate(${pull * 270}deg)` }}><RefreshCw size={18} /></div>}
         <UpdateBanner />
         <PendingDevicesBanner data={data} update={update} me={thisDev} />
         {rem && (page === 'home' || page === 'wealth') && <MonthlyBanner state={rem} data={data} update={update} onOpen={() => setMonthlyOpen(true)} />}
-        <LoadBoundary key={page}><Suspense fallback={<Skeleton page={page} />}>{views[page]}</Suspense></LoadBoundary>
+        <div className="page" key={page}><LoadBoundary><Suspense fallback={<Skeleton page={page} />}>{views[page]}</Suspense></LoadBoundary></div>
       </main>
 
-      {page === 'txns' && <button className="fab alt" onClick={() => sendIntent({ t: 'txnScan' })} aria-label="Scan receipt"><Camera size={22} /></button>}
-      {page !== 'ask' && <button className="fab" onClick={() => setQuickAdd(true)} aria-label="Add transaction"><Plus size={26} /></button>}
-      <nav className="bottom-nav">
+      {page !== 'ask' && <button className="fab fab-default" onClick={() => setQuickAdd(true)} aria-label="Add transaction"><Plus size={26} /></button>}
+      <nav className="bottom-nav" aria-label="Main">
         {MOBILE.map((id) => { const n = NAV.find((x) => x.id === id)!; return (
-          <button key={id} className={page === id ? 'active' : ''} onClick={() => go(id)} {...warm(id)}><span className="ico-wrap"><n.icon size={21} />{id === 'home' && monthlyDue && <span className="dot" />}</span>{n.short || n.label.split(' ')[0]}</button>
+          <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => go(id)} {...warm(id)}><span className="ico-wrap"><n.icon size={21} />{id === 'home' && monthlyDue && <span className="dot" />}</span>{n.short || n.label.split(' ')[0]}</button>
         ); })}
-        <button className={!MOBILE.includes(page) ? 'active' : ''} onClick={() => setSheet(true)}><Menu size={21} />More</button>
+        <button className={!MOBILE.includes(page) ? 'active' : ''} aria-expanded={sheet} onClick={() => setSheet(true)}><Menu size={21} />More</button>
       </nav>
       {sheet && (
         <div className="sheet-bg" onClick={() => setSheet(false)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            {NAV.filter((n) => !MOBILE.includes(n.id)).map((n) => (
-              <button key={n.id} onClick={() => go(n.id)} {...warm(n.id)}><n.icon size={22} />{n.label}</button>
+          <div className="sheet" role="dialog" aria-label="More pages" onClick={(e) => e.stopPropagation()}>
+            {more.map((n) => (
+              <button key={n.id} className={page === n.id ? 'active' : ''} onClick={() => go(n.id)} {...warm(n.id)}><n.icon size={22} />{n.label}</button>
             ))}
             <button onClick={onLock}><Lock size={22} />Lock</button>
             {viewMode === 'phone' && <button onClick={() => { setViewMode('auto'); setSheet(false); }}><Monitor size={22} />Desktop view</button>}

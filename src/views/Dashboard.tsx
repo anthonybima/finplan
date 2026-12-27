@@ -1,3 +1,4 @@
+import { CountUp, PageHeader } from '../components/layout';
 import { GrowthBadges } from '../components/Growth';
 import { DemoBanner } from '../components/DemoBanner';
 import { usdOf } from '../lib/fx';
@@ -36,10 +37,8 @@ export default function Dashboard({ data, update, go, weeklyDue, askClaude }: Vi
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>{hello}{data.settings.name ? `, ${data.settings.name}` : ''}</h1><div className="sub">{fmtDate(today())} · here's your financial picture</div></div>
-        <button className="btn" onClick={() => askClaude?.('Give me a short monthly check-up of my finances: what is going well, what needs attention, and the next 3 actions with amounts.')}><Bot size={15} /> Ask Claude</button>
-      </div>
+      <PageHeader keepTitle title={`${hello}${data.settings.name ? `, ${data.settings.name}` : ''}`} sub={`${fmtDate(today())} · here's your financial picture`}
+        actions={[{ label: 'Ask Claude', icon: <Bot size={15} />, onClick: () => askClaude?.('Give me a short monthly check-up of my finances: what is going well, what needs attention, and the next 3 actions with amounts.') }]} />
       {weeklyDue && (
         <div className="banner"><CalendarCheck color="var(--brand)" />
           <div className="grow"><b>Weekly review is due.</b> <span className="muted small">Update balances & import this week's transactions (~10 min).</span></div>
@@ -48,9 +47,9 @@ export default function Dashboard({ data, update, go, weeklyDue, askClaude }: Vi
       )}
       <DemoBanner data={data} update={update} />
       <div className="grid g4 keep">
-        <Stat icon={<Wallet size={15} />} label="Net worth" value={<>{money(b.netWorth, true)}<div className="small muted" style={{ fontWeight: 500 }}>≈ {usdOf(data.settings, b.netWorth)}</div></>} delta={<>{nwPrev != null ? `${b.netWorth >= nwPrev ? '▲' : '▼'} ${money(Math.abs(b.netWorth - nwPrev), true)} since last review` : `${money(b.assets, true)} assets · ${money(b.liabilities, true)} debt`}<br /><GrowthBadges data={data} /></>} tone={nwPrev != null ? (b.netWorth >= nwPrev ? 'pos' : 'neg') : undefined} />
-        <Stat icon={<TrendingUp size={15} />} label="Income this month" value={money(cur.income, true)} delta={prev.income ? `vs ${money(prev.income, true)} last month` : undefined} />
-        <Stat icon={<PiggyBank size={15} />} label="Spent this month" value={money(cur.expense, true)} delta={prev.expense ? `${cur.expense > prev.expense ? '▲' : '▼'} vs ${money(prev.expense, true)} last month` : undefined} tone={cur.expense > prev.expense ? 'neg' : 'pos'} />
+        <Stat icon={<Wallet size={15} />} label="Net worth" full={money(b.netWorth)} value={<><CountUp value={b.netWorth} format={(n) => money(n, true)} /><div className="small muted" style={{ fontWeight: 500 }}>≈ {usdOf(data.settings, b.netWorth)}</div></>} delta={<>{nwPrev != null ? `${b.netWorth >= nwPrev ? '▲' : '▼'} ${money(Math.abs(b.netWorth - nwPrev), true)} since last review` : `${money(b.assets, true)} assets · ${money(b.liabilities, true)} debt`}<br /><GrowthBadges data={data} /></>} tone={nwPrev != null ? (b.netWorth >= nwPrev ? 'pos' : 'neg') : undefined} />
+        <Stat icon={<TrendingUp size={15} />} label="Income this month" value={<CountUp value={cur.income} format={(n) => money(n, true)} />} full={money(cur.income)} delta={prev.income ? `vs ${money(prev.income, true)} last month` : undefined} />
+        <Stat icon={<PiggyBank size={15} />} label="Spent this month" value={<CountUp value={cur.expense} format={(n) => money(n, true)} />} full={money(cur.expense)} delta={prev.expense ? `${cur.expense > prev.expense ? '▲' : '▼'} vs ${money(prev.expense, true)} last month` : undefined} tone={cur.expense > prev.expense ? 'neg' : 'pos'} />
         <Stat icon={<HeartPulse size={15} />} label="Avg savings rate" value={pct(h.avg.savingsRate, 0)} delta={`Emergency fund ${h.efMonths >= 99 ? '∞' : h.efMonths.toFixed(1)} mo`} tone={h.avg.savingsRate >= 0.2 ? 'pos' : 'neg'} />
       </div>
 

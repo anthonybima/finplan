@@ -1,3 +1,4 @@
+import { Table } from './layout';
 import { useMemo } from 'react';
 import type { AppData } from '../lib/types';
 import { portfolioProjection } from '../lib/projection';
@@ -17,7 +18,7 @@ export function ProjectionCard({ data, pid, name }: { data: AppData; pid: string
         <span>Adds <b>{money(p.monthly, true)}</b>/mo</span>
         <span>{p.from === 'split' ? <>Income share <b>{p.pct}%</b></> : <>from goals (no income split)</>}</span>
       </div>
-      <div className="scroll-x mt-s"><table className="table pj-table">
+      <div className="scroll-x mt-s"><Table className="table pj-table">
         <thead><tr><th>In</th><th className="r">Expected</th><th className="r">Low (10%)</th><th className="r">High (90%)</th><th className="hide-m">Range</th></tr></thead>
         <tbody>{p.rows.map((r) => (
           <tr key={r.years}>
@@ -25,7 +26,7 @@ export function ProjectionCard({ data, pid, name }: { data: AppData; pid: string
             <td className="hide-m"><div className="pj-bar"><span style={{ left: `${(r.p10 / max) * 100}%`, width: `${((r.p90 - r.p10) / max) * 100}%` }} /><i style={{ left: `${(r.expected / max) * 100}%` }} /></div></td>
           </tr>))}
         </tbody>
-      </table></div>
+      </Table></div>
       <div className="small muted mt-s">Estimates from this portfolio's allocation (long-run assumptions in Risk), not forecasts. Low / high = 10th / 90th percentile of 1,500 simulated paths.</div>
     </Card>
   );

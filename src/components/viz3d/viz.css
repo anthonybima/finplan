@@ -6,5 +6,9 @@
 .viz-3d canvas { display: block; touch-action: none; }
 .viz-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; margin-top: 8px; }
 .viz-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
-@media (max-width: 760px) { .viz-layout { grid-template-columns: minmax(0, 1fr); } .viz-list { display: none; } .viz-pick { display: block; } .viz-3d { height: 340px; } }
-@container app (max-width: 760px) { .viz-layout { grid-template-columns: minmax(0, 1fr); } .viz-list { display: none; } .viz-pick { display: block; } .viz-3d { height: 340px; } }
+:where([data-bp=phone], [data-bp=tablet]) {
+  .viz-layout { grid-template-columns: minmax(0, 1fr); }
+  .viz-list { display: none; }
+  .viz-pick { display: block; }
+}
+:where([data-bp=phone]) .viz-3d { height: 340px; }

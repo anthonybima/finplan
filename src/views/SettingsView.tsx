@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout';
 import { DemoBanner } from '../components/DemoBanner';
 import { useState } from 'react';
 import { Download, Trash2, Plus, BellRing, CalendarPlus } from 'lucide-react';
@@ -30,7 +31,7 @@ export default function SettingsView({ data, update, onReset, session, onSignOut
   const set = (p: Partial<typeof s>) => update((d) => ({ ...d, settings: { ...d.settings, ...p } }));
   return (
     <>
-      <div className="page-head"><div><h1>Settings</h1><div className="sub">Account, device, preferences, rules and backups</div></div></div>
+      <PageHeader title="Settings" sub="Account, device, preferences, rules and backups" />
       <SecurityCenter data={data} session={session} onPrivacy={(v) => set({ privacyNoProxy: v })} onBackup={() => setExporting(true)} />
       {securityEnv() && <><div className="mt" /><PasskeyCard /></>}
       <div className="mt" />

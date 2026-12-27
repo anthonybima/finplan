@@ -1,3 +1,4 @@
+import { PageHeader, ScrollRow } from '../components/layout';
 import { useIntent } from '../lib/intent';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, RefreshCw, ExternalLink, Check, X, Search, Settings2 } from 'lucide-react';
@@ -274,19 +275,17 @@ export default function Markets({ data, update }: ViewProps) {
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>Markets</h1><div className="sub">Your custom dashboards · refreshes every {active.refreshSec ? `${active.refreshSec}s` : 'manual'} · updated {new Date(lastRefresh).toLocaleTimeString()}</div></div>
-        <div className="row">
-          <button className="btn" onClick={refresh}><RefreshCw size={16} /> Refresh</button>
-          <button className={`btn ${edit ? 'primary' : ''}`} onClick={() => setEdit(!edit)}>{edit ? <><Check size={16} /> Done</> : <><Settings2 size={16} /> Customize</>}</button>
-        </div>
-      </div>
+      <PageHeader title="Markets" sub={`Your custom dashboards · refreshes every ${active.refreshSec ? `${active.refreshSec}s` : 'manual'} · updated ${new Date(lastRefresh).toLocaleTimeString()}`}
+        actions={[
+          { label: 'Refresh', icon: <RefreshCw size={16} />, onClick: refresh },
+          { label: edit ? 'Done' : 'Customize', icon: edit ? <Check size={16} /> : <Settings2 size={16} />, primary: edit, onClick: () => setEdit(!edit) },
+        ]} />
 
       <div className="row between" style={{ marginBottom: 12 }}>
-        <div className="dash-tabs">
+        <ScrollRow className="dash-tabs">
           {dashboards.map((d) => <button key={d.id} className={`btn sm ${d.id === active.id ? 'primary' : ''}`} onClick={() => save(dashboards, d.id)}>{d.name}</button>)}
           <button className="btn sm" onClick={() => { const d: MarketDashboard = { id: uid(), name: `Dashboard ${dashboards.length + 1}`, refreshSec: 60, widgets: [] }; save([...dashboards, d], d.id); setEdit(true); }}><Plus size={14} /> New</button>
-        </div>
+        </ScrollRow>
         {edit && (
           <div className="row">
             <input className="input" style={{ width: 170 }} value={active.name} onChange={(e) => saveActive((x) => ({ ...x, name: e.target.value }))} aria-label="Dashboard name" />

@@ -1,3 +1,4 @@
+import { Table } from './layout';
 import { useEffect, useMemo, useState } from 'react';
 import type { Allocation, AppData, IncomeShare } from '../lib/types';
 import type { ViewProps } from '../App';
@@ -56,10 +57,10 @@ export function IncomeSplit({ data, update }: { data: AppData; update: ViewProps
 
       <div className="is-sep" />
       <h3 style={{ margin: '0 0 6px' }}>This month</h3>
-      <div className="scroll-x"><table className="table">
+      <div className="scroll-x"><Table>
         <thead><tr><th>Portfolio</th><th className="r">Draft</th><th className="r">Dispersed</th></tr></thead>
         <tbody>{totals.map((t) => <tr key={t.id}><td><Dot c={t.color} /> {t.name}</td><td className="r">{money(t.draft)}</td><td className="r">{money(t.dispersed)}</td></tr>)}</tbody>
-      </table></div>
+      </Table></div>
 
       <div className="is-sep" />
       <div className="row between" style={{ flexWrap: 'wrap', gap: 8 }}>

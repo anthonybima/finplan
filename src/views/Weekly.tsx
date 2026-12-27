@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useMemo, useState } from 'react';
 import { Check, FileUp, Plus, ScanLine, Upload } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -45,8 +47,7 @@ export default function Weekly({ data, update, go, openImport }: ViewProps) {
 
   return (
     <>
-      <div className="page-head"><div><h1>Weekly review</h1>
-        <div className="sub">Last review: {data.settings.lastWeeklyReview ? fmtDate(data.settings.lastWeeklyReview.slice(0, 10)) : 'never'} · about 10 minutes</div></div></div>
+      <PageHeader title="Weekly review" sub={`Last review: ${data.settings.lastWeeklyReview ? fmtDate(data.settings.lastWeeklyReview.slice(0, 10)) : 'never'} · about 10 minutes`} />
       <div className="steps">
         {STEPS.map((s, i) => (
           <div key={s} className={`s ${i === step ? 'on' : i < step ? 'done' : ''}`} onClick={() => i < step && setStep(i)} style={{ cursor: i < step ? 'pointer' : undefined }}>
@@ -119,8 +120,8 @@ export default function Weekly({ data, update, go, openImport }: ViewProps) {
 
       {data.snapshots.length > 0 && (
         <Card title="Review history" className="mt">
-          <div className="scroll-x"><table><thead><tr><th>Date</th><th className="r">Net worth</th><th className="r">Liquid</th><th className="r">Debt</th><th>Note</th></tr></thead>
-            <tbody>{[...data.snapshots].reverse().slice(0, 12).map((s) => <tr key={s.date}><td>{fmtDate(s.date)}</td><td className="r">{money(s.netWorth)}</td><td className="r">{money(s.liquid)}</td><td className="r">{money(s.liabilities)}</td><td className="small muted">{s.note}</td></tr>)}</tbody></table></div>
+          <div className="scroll-x"><Table><thead><tr><th>Date</th><th className="r">Net worth</th><th className="r">Liquid</th><th className="r">Debt</th><th>Note</th></tr></thead>
+            <tbody>{[...data.snapshots].reverse().slice(0, 12).map((s) => <tr key={s.date}><td>{fmtDate(s.date)}</td><td className="r">{money(s.netWorth)}</td><td className="r">{money(s.liquid)}</td><td className="r">{money(s.liabilities)}</td><td className="small muted">{s.note}</td></tr>)}</tbody></Table></div>
         </Card>
       )}
       {scanning && <SmartScan data={data} update={update} onClose={() => setScanning(false)} />}

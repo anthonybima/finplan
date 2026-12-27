@@ -1,3 +1,4 @@
+import { ScrollRow } from './layout';
 import { useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { AppData } from '../lib/types';
@@ -15,7 +16,7 @@ export function usePortfolio(data: AppData) {
 /** Portfolios: All · Personal · Family …; with `onEdit` the active one gets a pencil (rename / accounts) and there is a "+ New" chip. */
 export function PortfolioBar({ data, cur, onPick, onEdit }: { data: AppData; cur: string; onPick: (v: string) => void; onEdit?: (id: string) => void }) {
   return (
-    <div className="pf-bar" role="group" aria-label="Portfolios">
+    <ScrollRow className="pf-bar" role="group" aria-label="Portfolios">
       <span className="small muted pf-label">Portfolios:</span>
       {[{ id: 'all', name: 'All' } as Portfolio, ...portfolioList(data.settings)].map((p) => (
         <span key={p.id} className={`chip pf-chip ${cur === p.id ? 'on' : ''}`}>
@@ -23,6 +24,6 @@ export function PortfolioBar({ data, cur, onPick, onEdit }: { data: AppData; cur
           {onEdit && cur === p.id && p.id !== 'all' && <button className="pf-edit" aria-label={`Edit portfolio ${p.name}`} title="Rename, colour, choose accounts" onClick={() => onEdit(p.id)}><Pencil size={12} /></button>}
         </span>))}
       {onEdit && <button className="chip pf-new" onClick={() => onEdit('')}>+ New<span className="hide-m"> portfolio</span></button>}
-    </div>
+    </ScrollRow>
   );
 }

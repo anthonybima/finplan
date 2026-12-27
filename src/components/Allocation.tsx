@@ -1,3 +1,4 @@
+import { Table } from './layout';
 import { useMemo, useState } from 'react';
 import { RefreshCw, ChevronDown, ChevronRight } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
@@ -51,7 +52,7 @@ export function AllocationCard({ data, update }: { data: AppData; update: (fn: (
             <div className="small muted" style={{ textAlign: 'center' }}>Total assets {money(total)}{target ? ` · target: ${target.profile}` : ''}</div>
           </div>
           <div>
-            <table className="table">
+            <Table>
               <thead><tr><th>Asset class</th><th className="r">Value</th><th className="r">Now</th>{target && <th className="r">Target</th>}</tr></thead>
               <tbody>{rows.map((r, i) => {
                 const t = target?.target[r.cls] ?? 0; const isOpen = open === r.cls;
@@ -71,7 +72,7 @@ export function AllocationCard({ data, update }: { data: AppData; update: (fn: (
                   </td></tr>,
                 ];
               })}</tbody>
-            </table>
+            </Table>
             {target && <div className="small muted">▲ below target · ▼ above target (more than 5 points off). Full rebalancing plan in Risk.</div>}
           </div>
         </div>

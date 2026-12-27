@@ -1,3 +1,4 @@
+import { Table } from '../components/layout';
 import { useEffect, useState } from 'react';
 import { KeyRound, LogOut, Trash2, Copy, Monitor, ShieldCheck } from 'lucide-react';
 import { autoLockMinutes, changePassword, deleteUser, getDevice, listUsers, loginHistory, newRecoveryCode, passwordProblems, renameDevice, setAutoLock, updateProfile, type DeviceInfo, type Session } from '../lib/auth';
@@ -57,13 +58,13 @@ export default function AccountSettings({ session, onSignOut, onDeleted }: { ses
       </div>
 
       {!server && <Card className="mt" title="Sign-in history" action={<span className="small muted">{history.filter((h) => !h.ok).length} failed attempts recorded</span>}>
-        <div className="scroll-x"><table>
+        <div className="scroll-x"><Table>
           <thead><tr><th>When</th><th>User</th><th>Browser ID</th><th className="hide-m">Device</th><th>Method</th><th>Result</th></tr></thead>
           <tbody>{history.slice(0, showAll ? 200 : 10).map((h, i) => (
             <tr key={i}><td>{new Date(h.at).toLocaleString()}</td><td>{h.userName}</td><td style={{ fontFamily: 'monospace' }}>{h.deviceId}</td><td className="hide-m small muted">{h.device}</td>
               <td className="small">{h.method}</td><td><span className={`pill ${h.ok ? 'good' : 'bad'}`}>{h.ok ? 'Success' : 'Failed'}</span></td></tr>
           ))}</tbody>
-        </table></div>
+        </Table></div>
         {history.length > 10 && <button className="btn sm mt-s" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show less' : `Show all ${history.length}`}</button>}
       </Card>}
 

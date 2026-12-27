@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout';
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Rss } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -46,11 +47,11 @@ export default function News({ data, update }: ViewProps) {
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>Financial news</h1><div className="sub">{at ? `Updated ${new Date(at).toLocaleString()}` : 'Not loaded yet'} · tagged by what it may affect</div></div>
-        <div className="row"><button className="btn" onClick={() => setFeeds(true)}><Rss size={16} /> Sources</button>
-          <button className="btn primary" onClick={load} disabled={loading}><RefreshCw size={16} className={loading ? 'spin' : ''} /> {loading ? 'Loading…' : 'Refresh'}</button></div>
-      </div>
+      <PageHeader title="Financial news" sub={`${at ? `Updated ${new Date(at).toLocaleString()}` : 'Not loaded yet'} · tagged by what it may affect`}
+        actions={[
+          { label: 'Sources', icon: <Rss size={16} />, onClick: () => setFeeds(true) },
+          { label: loading ? 'Loading…' : 'Refresh', icon: <RefreshCw size={16} className={loading ? 'spin' : ''} />, primary: true, disabled: loading, onClick: load },
+        ]} />
       <div className="row" style={{ marginBottom: 8 }}>
         {pubs.map((p) => <button key={p} className={`chip ${pub === p ? 'on' : ''}`} onClick={() => setPub(p)}>{p}</button>)}
       </div>

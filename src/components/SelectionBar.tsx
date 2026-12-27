@@ -3,6 +3,7 @@ import { CheckSquare, ChevronDown, Download, FileSpreadsheet, FileText, MoreHori
 import type { Selection } from '../lib/useSelection';
 import { downloadRows, type ExportSpec, type FileKind } from '../lib/tableExport';
 import { Field, Modal, toast } from './ui';
+import { Menu } from './layout';
 
 /** The tick box of one row. Shift-click ticks everything between this row and the last one clicked. */
 export function SelBox({ sel, id, label }: { sel: Selection; id: string; label?: string }) {
@@ -34,36 +35,27 @@ export const exportActions = (sel: Selection, build: (ids: Set<string> | null) =
 
 /** Sticky bar while rows are selected: "N selected · Select all M · Clear", the actions, and a "…" menu on phones. */
 export function SelectionBar({ sel, noun, actions }: { sel: Selection; noun: string; actions: BarAction[] }) {
-  const [more, setMore] = useState(false);
   if (!sel.count) return null;
-  const run = (a: BarAction) => { setMore(false); a.onClick(); };
   return (
     <div className="bulk-bar sel-bar" role="toolbar" aria-label={`${noun} actions`}>
       <b className="small">{sel.count} selected</b>
       {sel.count < sel.total && <button className="linklike small" onClick={sel.selectAll}>Select all {sel.total}</button>}
       <button className="linklike small" onClick={sel.clear}>Clear</button>
       <span className="grow" />
-      <span className="sb-acts">{actions.map((a) => <button key={a.key} className={`btn sm ${a.danger ? 'danger' : ''}`} disabled={a.disabled} title={a.title} onClick={() => run(a)}>{a.icon}{a.label}</button>)}</span>
-      <span className="menu-wrap sb-more">
-        <button className="btn sm" aria-label="More actions" aria-expanded={more} onClick={() => setMore((m) => !m)}><MoreHorizontal size={15} /> Actions</button>
-        {more && <div className="menu-backdrop" onClick={() => setMore(false)} />}
-        {more && <div className="menu">{actions.map((a) => <button key={a.key} disabled={a.disabled} className={a.danger ? 'neg' : ''} onClick={() => run(a)}>{a.icon}{a.label}</button>)}</div>}
-      </span>
+      <span className="sb-acts">{actions.map((a) => <button key={a.key} className={`btn sm ${a.danger ? 'danger' : ''}`} disabled={a.disabled} title={a.title} onClick={a.onClick}>{a.icon}{a.label}</button>)}</span>
+      <Menu className="sb-more" btn="btn sm" trigger={<><MoreHorizontal size={15} /> Actions</>}>{actions.map((a) => <button key={a.key} disabled={a.disabled} className={a.danger ? 'neg' : ''} onClick={a.onClick}>{a.icon}{a.label}</button>)}</Menu>
     </div>
   );
 }
 
 /** "Export ▾" for a table header: Excel / PDF of the selected rows, or of every visible row when none is selected. */
 export function ExportMenu({ build, sel, label = 'Export' }: { build: (ids: Set<string> | null) => ExportSpec; sel?: Selection; label?: string }) {
-  const [open, setOpen] = useState(false);
   const n = sel?.count || 0;
-  const go = (k: FileKind) => { setOpen(false); runExport(build, k, n ? sel!.selected : null); };
+  const go = (k: FileKind) => runExport(build, k, n ? sel!.selected : null);
   return (
-    <span className="menu-wrap">
-      <button className="btn sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Download size={14} /> {n ? `${label} selected (${n})` : label} <ChevronDown size={12} /></button>
-      {open && <div className="menu-backdrop" onClick={() => setOpen(false)} />}
-      {open && <div className="menu" style={{ minWidth: 170 }}><button onClick={() => go('xlsx')}><FileSpreadsheet size={15} /> Excel (.xlsx)</button><button onClick={() => go('pdf')}><FileText size={15} /> PDF</button></div>}
-    </span>
+    <Menu label={label} btn="btn sm" trigger={<><Download size={14} /> {n ? `${label} selected (${n})` : label} <ChevronDown size={12} /></>}>
+      <button onClick={() => go('xlsx')}><FileSpreadsheet size={15} /> Excel (.xlsx)</button><button onClick={() => go('pdf')}><FileText size={15} /> PDF</button>
+    </Menu>
   );
 }
 /** Header tools of a table: the phone-only "Select" toggle and "Export ▾". */

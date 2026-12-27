@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Image as ImageIcon } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -67,7 +68,7 @@ export default function Visualize({ data }: ViewProps) {
 
   return (
     <>
-      <div className="page-head"><div><h1>Visualize</h1><div className="sub">Everything your data can show, in charts and 3D</div></div></div>
+      <PageHeader title="Visualize" sub="Everything your data can show, in charts and 3D" />
       <PortfolioBar data={data} cur={pid} onPick={setPid} />
       {owners.length > 1 && <div className="pf-bar" role="group" aria-label="Pemilik"><span className="small muted pf-label">Pemilik:</span>
         {['all', ...owners].map((o) => <span key={o} className={`chip pf-chip ${owner === o ? 'on' : ''}`}><button className="pf-pick" onClick={() => setOwner(o)} aria-pressed={owner === o}>{o === 'all' ? 'Semua' : o}</button></span>)}</div>}

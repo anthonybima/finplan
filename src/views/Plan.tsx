@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useMemo, useState } from 'react';
 import { Plus, Wand2, Trash2, Target } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -60,7 +62,7 @@ export default function Plan({ data, update }: ViewProps) {
 
   return (
     <>
-      <div className="page-head"><div><h1>Plan & Goals</h1><div className="sub">Monthly budgets, the 50/30/20 rule and your savings goals</div></div></div>
+      <PageHeader title="Plan & Goals" sub="Monthly budgets, the 50/30/20 rule and your savings goals" />
 
       <Card title="50 / 30 / 20 check" action={<span className="small muted">Avg income {money(i)}/mo · last {avg.monthsUsed} mo</span>}>
         <div className="grid g3">
@@ -112,13 +114,13 @@ export default function Plan({ data, update }: ViewProps) {
       </div>
       {summary.length > 0 && pfs.length > 1 && (
         <Card title="Goals by portfolio" className="mt" action={<span className="small muted">odds use each portfolio's own return and income share</span>}>
-          <div className="scroll-x"><table className="table">
+          <div className="scroll-x"><Table>
             <thead><tr><th>Portfolio</th><th className="r">Goals</th><th className="r">Target</th><th className="r">Progress</th><th className="r">Avg. odds</th><th className="r hide-m">Income share</th></tr></thead>
             <tbody>{summary.map((r) => (
               <tr key={r.id} className="clickable" onClick={() => pick(r.id)}><td><Dot c={r.color} /> {r.name}</td><td className="r">{r.n}</td><td className="r">{money(r.target, true)}</td>
                 <td className="r">{pct(r.progress, 0)}</td><td className="r"><span className={`pill ${r.odds >= 0.8 ? 'good' : r.odds >= 0.5 ? 'warn' : 'bad'}`}>{pct(r.odds, 0)}</span></td><td className="r hide-m">{r.split ? `${r.split}%` : '—'}</td></tr>))}
             </tbody>
-          </table></div>
+          </Table></div>
         </Card>
       )}
       {askPf && <PickModal title="Move goals to portfolio" label="Portfolio" options={pfs.map((p) => [p.id, p.name])} initial={cur === 'all' ? MAIN : cur} confirm="Move" onClose={() => setAskPf(false)} onApply={(pid) => { const ids = new Set(sel.selected); update((d) => ({ ...d, goals: d.goals.map((g) => (ids.has(g.id) ? { ...g, portfolio: pid === MAIN ? undefined : pid } : g)) })); toast(`Moved ${ids.size} goal${ids.size === 1 ? '' : 's'} to ${pfName(pid)}`); sel.clear(); }} />}

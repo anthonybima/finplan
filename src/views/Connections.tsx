@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Upload, Download, Plus, KeyRound, ExternalLink, Trash2, LineChart as ChartIcon, ShieldCheck, Unplug, ScanLine } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -181,17 +183,16 @@ export default function Connections({ data, update, openImport }: ViewProps) {
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>Connections</h1><div className="sub">Bring in your investments from Bitget, Bittime, Alpaca, Pluang, Stockbit and TradingView</div></div>
-        <div className="row">
-          <button className="btn" onClick={() => openImport?.('portfolio')}><Upload size={15} /> Import data</button>
-          <button className="btn primary" onClick={() => setScan('any')}><ScanLine size={15} /> Smart scan</button>
-          <label className="row small muted" style={{ gap: 6 }}>USD/IDR
-            <input className="input" style={{ width: 96 }} type="number" value={rate} onChange={(e) => update((d) => syncAccounts({ ...d, settings: { ...d.settings, usdIdr: Number(e.target.value) || d.settings.usdIdr } }))} />
-          </label>
-          <button className="btn primary" disabled={!!busy} onClick={syncAll}><RefreshCw size={16} className={busy ? 'spin' : ''} /> {busy ? 'Syncing…' : 'Sync all'}</button>
-        </div>
-      </div>
+      <PageHeader title="Connections" sub="Bring in your investments from Bitget, Bittime, Alpaca, Pluang, Stockbit and TradingView"
+        actions={[
+          { label: 'Import data', icon: <Upload size={15} />, onClick: () => openImport?.('portfolio') },
+          { label: 'Smart scan', icon: <ScanLine size={15} />, onClick: () => setScan('any') },
+          { label: busy ? 'Syncing…' : 'Sync all', icon: <RefreshCw size={16} className={busy ? 'spin' : ''} />, primary: true, disabled: !!busy, onClick: syncAll },
+        ]}>
+        <label className="row small muted usd-rate">USD/IDR
+          <input className="input" type="number" value={rate} onChange={(e) => update((d) => syncAccounts({ ...d, settings: { ...d.settings, usdIdr: Number(e.target.value) || d.settings.usdIdr } }))} />
+        </label>
+      </PageHeader>
       {platform() === 'web' && (
         <div className="banner" style={{ background: 'var(--tip-soft)' }}><ShieldCheck color="var(--tip)" />
           <div className="grow small"><b>Tip:</b> live sync (Bitget, Bittime, Alpaca) and price updates work best in the <b>desktop or mobile app</b>, and Pluang sign-in runs {web ? <>here too, through <b>your FinPlan server</b></> : <>in the <b>desktop app</b></>}{pluangClaude ? ' (here in Claude, Pluang syncs through Claude\'s connector)' : ''}. <b>Smart scan</b> works everywhere. Web browsers block direct calls to exchange APIs (CORS), and API keys are never sent through a proxy.</div></div>
@@ -301,7 +302,7 @@ export default function Connections({ data, update, openImport }: ViewProps) {
           <button className="btn sm" onClick={() => setEdit({ source: 'manual' })}><Plus size={14} /> Add</button>
         </div>}>
         {rows.length ? (
-          <div className="scroll-x"><table>
+          <div className="scroll-x"><Table primary={5}>
             <thead><tr><th>Asset</th><th className="hide-m">Source</th><th className="r">Qty</th><th className="r hide-m">Avg</th><th className="r">Price</th><th className="r">Value (IDR)</th><th className="r">P/L</th><th /></tr></thead>
             <tbody>{rows.map((h) => {
               const v = valueIDR(h, rate), c = costIDR(h, rate), pl = h.assetClass === 'cash' ? 0 : v - c;
@@ -319,7 +320,7 @@ export default function Connections({ data, update, openImport }: ViewProps) {
                 </tr>
               );
             })}</tbody>
-          </table></div>
+          </Table></div>
         ) : <div className="empty">No positions yet. Connect Bitget or Bittime, import your Pluang snapshot, or add Stockbit stocks above.</div>}
       </Card>
 

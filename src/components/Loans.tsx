@@ -1,3 +1,4 @@
+import { Table } from './layout';
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, FileText, HandCoins, Plus, Trash2 } from 'lucide-react';
@@ -50,7 +51,7 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
         </div>
       </div>
       {rows.length ? (
-        <div className="scroll-x"><table className="table loans">
+        <div className="scroll-x"><Table primary={3} className="table loans">
           <thead><tr><th className="sel-col"><input type="checkbox" className="sel-box" aria-label={`Select all ${title}`} ref={(el) => { if (el) el.indeterminate = rows.some((r) => sel.isSel(r.id)) && !rows.every((r) => sel.isSel(r.id)); }} checked={rows.every((r) => sel.isSel(r.id))} onChange={() => sel.toggleGroup(rows.map((r) => r.id))} /></th><th>{dir === 'to' ? 'Borrower' : 'Lender'}</th><th className="r hide-m">Principal</th><th className="r">Outstanding</th><th className="r hide-m">Rate</th><th className="hide-m">Start</th><th>Due</th><th>Repaid</th><th /></tr></thead>
           <tbody>{rows.map((r) => {
             const a = r.account, isOpen = open.has(r.id), st = r.due$.status;
@@ -86,7 +87,7 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
               </Fragment>
             );
           })}</tbody>
-        </table></div>
+        </Table></div>
       ) : <div className="empty small">{dir === 'to' ? 'Nobody owes you money yet.' : dir === 'from' ? 'No loans recorded.' : ''}</div>}
     </div>
   );

@@ -11,6 +11,8 @@ export function setViewMode(m: ViewMode) {
   try { localStorage.setItem(KEY, m); } catch { /* ignore */ }
   listeners.forEach((l) => l(m));
 }
+/** Call now and on every change. */
+export const onViewMode = (l: (m: ViewMode) => void) => { listeners.add(l); l(current); };
 export function useViewMode(): [ViewMode, (m: ViewMode) => void] {
   const [m, setM] = useState(current);
   useEffect(() => { listeners.add(setM); return () => { listeners.delete(setM); }; }, []);

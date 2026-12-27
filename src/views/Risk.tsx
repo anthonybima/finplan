@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useMemo, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -30,10 +32,11 @@ export default function Risk({ data, update, askClaude }: ViewProps) {
 
   return (
     <>
-      <div className="page-head"><div><h1>Risk management</h1><div className="sub">Health score, portfolio risk, stress tests and debt strategy</div></div>
-        <div className="row"><button className="btn" onClick={() => askClaude?.('Explain my risk in simple terms: health score, VaR, stress tests and concentration. What are the 3 most important things to change, with amounts?')}><Bot size={15} /> Explain with Claude</button>
-        <button className="btn primary" onClick={() => setQuiz(true)}>{prof ? 'Retake' : 'Take'} risk-profile quiz</button></div></div>
-
+      <PageHeader title="Risk management" sub="Health score, portfolio risk, stress tests and debt strategy"
+        actions={[
+          { label: 'Explain with Claude', icon: <Bot size={15} />, onClick: () => askClaude?.('Explain my risk in simple terms: health score, VaR, stress tests and concentration. What are the 3 most important things to change, with amounts?') },
+          { label: `${prof ? 'Retake' : 'Take'} risk-profile quiz`, primary: true, onClick: () => setQuiz(true) },
+        ]} />
       <div className="grid g3">
         <Card title="Financial health score" className="span2">
           <div className="row" style={{ gap: 20, alignItems: 'flex-start' }}>
@@ -102,17 +105,17 @@ export default function Risk({ data, update, askClaude }: ViewProps) {
       )}
       {prof && investable > 0 && rebalance.length > 0 && (
         <Card title="Rebalancing plan" className="mt" action={<span className="small muted">Keeps {money(ef, true)} (6 mo) as emergency cash</span>}>
-          <div className="scroll-x"><table><thead><tr><th>Asset class</th><th className="r">Now</th><th className="r">Target</th><th className="r">Action</th></tr></thead>
+          <div className="scroll-x"><Table><thead><tr><th>Asset class</th><th className="r">Now</th><th className="r">Target</th><th className="r">Action</th></tr></thead>
             <tbody>{rebalance.map((r) => <tr key={r.c}><td>{r.label}</td><td className="r">{money(r.have)}</td><td className="r">{money(r.want)}</td>
-              <td className={`r ${r.diff > 0 ? 'pos' : 'neg'}`}>{r.diff > 0 ? 'Add ' : 'Reduce '}{money(Math.abs(r.diff))}</td></tr>)}</tbody></table></div>
+              <td className={`r ${r.diff > 0 ? 'pos' : 'neg'}`}>{r.diff > 0 ? 'Add ' : 'Reduce '}{money(Math.abs(r.diff))}</td></tr>)}</tbody></Table></div>
           <div className="small muted mt-s">Rebalance gradually (e.g. with new monthly savings) to avoid selling at a loss and to limit fees/taxes.</div>
         </Card>
       )}
 
       <Card title="Stress tests — can you survive these?" className="mt">
-        <div className="scroll-x"><table><thead><tr><th>Scenario</th><th className="r">Impact</th><th className="r">% of net worth</th><th>Covered by liquid cash?</th><th className="hide-m">Assumption</th></tr></thead>
+        <div className="scroll-x"><Table><thead><tr><th>Scenario</th><th className="r">Impact</th><th className="r">% of net worth</th><th>Covered by liquid cash?</th><th className="hide-m">Assumption</th></tr></thead>
           <tbody>{stress.map((s) => <tr key={s.name}><td><b>{s.name}</b></td><td className="r neg">{money(s.impact)}</td><td className="r">{pct(Math.abs(s.pctOfNetWorth), 0)}</td>
-            <td><span className={`pill ${s.survivable ? 'good' : 'bad'}`}>{s.survivable ? 'Yes' : 'No'}</span></td><td className="small muted hide-m">{s.note}</td></tr>)}</tbody></table></div>
+            <td><span className={`pill ${s.survivable ? 'good' : 'bad'}`}>{s.survivable ? 'Yes' : 'No'}</span></td><td className="small muted hide-m">{s.note}</td></tr>)}</tbody></Table></div>
       </Card>
 
       <div className="grid g2 mt">

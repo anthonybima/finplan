@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import AuthGate from './AuthGate';
 import './styles.css';
+import './lib/layout';
 import { initClaudeStore } from './lib/claudeCloud';
 
 initClaudeStore(); // inside Claude: sync through the Claude account's private storage

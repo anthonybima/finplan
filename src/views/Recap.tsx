@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -46,11 +48,10 @@ export default function Recap(_: ViewProps) {
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>Market recap</h1><div className="sub">What moved, who led and lagged, local index vs MSCI · {have}/{syms.length} markets loaded{loading > 0 ? ' · loading…' : ''}</div></div>
-        <div className="row"><Seg value={period} onChange={setPeriod} options={PERIODS.map((p) => ({ v: p, l: p }))} />
-          <button className="btn" onClick={() => { clearMarketCache(); setStamp(Date.now()); }}><RefreshCw size={15} className={loading > 0 ? 'spin' : ''} /> Refresh</button></div>
-      </div>
+      <PageHeader title="Market recap" sub={`What moved, who led and lagged, local index vs MSCI · ${have}/${syms.length} markets loaded${loading > 0 ? ' · loading…' : ''}`}
+        actions={[{ label: 'Refresh', icon: <RefreshCw size={15} className={loading > 0 ? 'spin' : ''} />, onClick: () => { clearMarketCache(); setStamp(Date.now()); } }]}>
+        <Seg value={period} onChange={setPeriod} options={PERIODS.map((p) => ({ v: p, l: p }))} />
+      </PageHeader>
 
       {have === 0 && loading === 0 && <Card><div className="empty">Market data isn't reachable here. On the website it comes from FinPlan's server; inside Claude add the FinPlan Cloud connector (Settings → Sync between devices).</div></Card>}
 
@@ -86,7 +87,7 @@ export default function Recap(_: ViewProps) {
       {rc.regions.map((g) => (
         <Card key={g.id} title={`${g.name}: local index vs MSCI fund · ${period}`} action={<span className="small muted">avg index {pct(g.avgIdx)} · avg MSCI {pct(g.avgEtf)}</span>}>
           <div style={{ overflowX: 'auto' }}>
-            <table className="table">
+            <Table>
               <thead><tr><th>Market</th><th style={{ textAlign: 'right' }}>Index (local)</th><th style={{ textAlign: 'right' }}>Currency vs USD</th><th style={{ textAlign: 'right' }}>Expected in USD</th><th style={{ textAlign: 'right' }}>MSCI fund (USD)</th><th style={{ textAlign: 'right' }}>Gap fund − index</th><th style={{ textAlign: 'right' }}>Other (holdings)</th><th>Index trend</th><th>Fund trend</th></tr></thead>
               <tbody>{g.rows.map((r) => (
                 <tr key={r.market}>
@@ -99,7 +100,7 @@ export default function Recap(_: ViewProps) {
                   <td style={{ textAlign: 'right' }}><P r={r.residual} /></td>
                   <td><TrendTag t={r.trendIdx} /></td><td><TrendTag t={r.trendEtf} /></td>
                 </tr>))}</tbody>
-            </table>
+            </Table>
           </div>
           <div className="small muted mt-s">How to read it: an MSCI fund is the market in US dollars, so fund ≈ (1 + index) × (1 + currency) − 1. <b>Other</b> is what's left: the fund's holdings differ from the local index (large and mid caps only, sector weights, foreign-ownership limits), plus fees and different closing times.</div>
         </Card>
@@ -109,7 +110,7 @@ export default function Recap(_: ViewProps) {
         <div className="small muted" style={{ marginBottom: 8 }}>Every trading day of the last 12 months, any size of move. The MSCI fund trades in New York after Asia closes (and partly after Europe), sessions matched by each market's own date. Each cell: <b>correlation</b> (−1…1) · <b>share of days moving the same direction</b> (50% = coin flip).</div>
         {ll.map((g) => g.rows.length > 0 && (
           <div key={g.name} style={{ overflowX: 'auto', marginBottom: 10 }}>
-            <table className="table">
+            <Table>
               <thead><tr><th>{g.name}</th><th>Verdict</th><th style={{ textAlign: 'right' }}>Same day</th><th style={{ textAlign: 'right' }}>Index next day ← MSCI</th><th style={{ textAlign: 'right' }}>MSCI next day ← index</th><th style={{ textAlign: 'right' }}>MSCI +1% → index next</th><th style={{ textAlign: 'right' }}>Next-session signal</th></tr></thead>
               <tbody>{g.rows.map((r) => {
                 const cell = (c: number | null, d: number | null, hi: boolean) => <span className={hi ? 'pill good' : ''} style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c == null ? '–' : c.toFixed(2)} · {d == null ? '–' : `${Math.round(d * 100)}%`}</span>;
@@ -124,14 +125,14 @@ export default function Recap(_: ViewProps) {
                   <td style={{ textAlign: 'right' }}>{r.signal && v === 'Index follows MSCI next day' ? <span title={`MSCI ${pct(r.signal.etf)} on ${r.signal.date}`}>MSCI <P r={r.signal.etf} /> → index ≈ <b><P r={r.signal.expected} /></b></span> : <span className="small muted">–</span>}</td>
                 </tr>;
               })}</tbody>
-            </table>
+            </Table>
           </div>))}
         <div className="small muted"><b>Move together same day</b>: the fund mostly mirrors the index's own session (for Asia: New York prices in what the local market just did). <b>Index follows MSCI next day</b>: the fund's move tends to show up in the local index the next session; <b>MSCI +1% → index next</b> is the average size of that follow-through. <b>MSCI follows index next day</b>: the reverse. <b>Weak link</b>: no reliable pattern. A tendency over the past year, not a forecast.</div>
       </Card>
 
       <Card title="Day by day: last 5 sessions (local index, daily % change)">
         <div style={{ overflowX: 'auto' }}>
-          <table className="table" style={{ minWidth: 520 }}>
+          <Table style={{ minWidth: 520 }}>
             <thead><tr><th>Market</th>{days.map((d, i) => <th key={i} style={{ textAlign: 'center' }}>{d}</th>)}<th style={{ textAlign: 'right' }}>5 sessions</th></tr></thead>
             <tbody>{heatRows.map((row) => {
               const tot = row.s.reduce((a, x) => a * (1 + x.r), 1) - 1;
@@ -139,7 +140,7 @@ export default function Recap(_: ViewProps) {
                 {row.s.map((x, i) => <td key={i} style={{ textAlign: 'center', background: heat(x.r), fontVariantNumeric: 'tabular-nums', fontSize: 12.5 }} title={new Date(x.t).toDateString()}>{pct(x.r)}</td>)}
                 <td style={{ textAlign: 'right' }}><b><P r={tot} /></b></td></tr>;
             })}</tbody>
-          </table>
+          </Table>
         </div>
         <div className="small muted mt-s">Markets close on different days (holidays), so a column is each market's own session in that slot.</div>
       </Card>

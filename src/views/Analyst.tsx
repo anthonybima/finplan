@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/layout';
+import { Table } from '../components/layout';
 import { useMemo, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -34,11 +36,10 @@ export default function Analyst({ data, askClaude }: ViewProps) {
 
   return (
     <>
-      <div className="page-head">
-        <div><h1>Analyst</h1><div className="sub">Trends, forecasts and where your money really goes</div></div>
-        <div className="row"><button className="btn" onClick={() => askClaude?.('Analyse my income and spending trends over the last months: what changed, which categories are rising, and what should I do about it?')}><Bot size={15} /> Ask Claude</button>
-        <Seg value={span} onChange={setSpan} options={[{ v: '6', l: '6 months' }, { v: '12', l: '12 months' }]} /></div>
-      </div>
+      <PageHeader title="Analyst" sub="Trends, forecasts and where your money really goes"
+        actions={[{ label: 'Ask Claude', icon: <Bot size={15} />, onClick: () => askClaude?.('Analyse my income and spending trends over the last months: what changed, which categories are rising, and what should I do about it?') }]}>
+        <Seg value={span} onChange={setSpan} options={[{ v: '6', l: '6 months' }, { v: '12', l: '12 months' }]} />
+      </PageHeader>
       <div className="grid g4 keep">
         <Stat label="Avg monthly income" value={money(avg.income, true)} />
         <Stat label="Avg monthly spend" value={money(avg.expense, true)} />
@@ -99,12 +100,12 @@ export default function Analyst({ data, askClaude }: ViewProps) {
       <div className="grid g3 mt">
         <Card title="This month vs last month" className="span2">
           <div className="scroll-x">
-            <table><thead><tr><th>Category</th><th className="r">This month</th><th className="r">Last month</th><th className="r">Change</th><th className="r hide-m">Share of {span}-mo spend</th></tr></thead>
+            <Table><thead><tr><th>Category</th><th className="r">This month</th><th className="r">Last month</th><th className="r">Change</th><th className="r hide-m">Share of {span}-mo spend</th></tr></thead>
               <tbody>{mom.slice(0, 12).map((r) => {
                 const total6 = data.txns.filter((t) => t.type === 'expense' && t.category === r.c && t.date >= from).reduce((s, t) => s + t.amount, 0);
                 return (<tr key={r.c}><td>{r.c}</td><td className="r">{money(r.a)}</td><td className="r">{money(r.b)}</td>
                   <td className={`r ${r.diff > 0 ? 'neg' : 'pos'}`}>{r.diff > 0 ? '+' : ''}{money(r.diff)}</td><td className="r hide-m">{pct(totalSpent ? total6 / totalSpent : 0)}</td></tr>);
-              })}</tbody></table>
+              })}</tbody></Table>
           </div>
         </Card>
         <div className="grid" style={{ alignContent: 'start' }}>

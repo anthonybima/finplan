@@ -1,7 +1,9 @@
+import { CountUp, Empty, PageHeader, ScrollRow, Table, useSwipe } from '../components/layout';
+import { setCrumb } from '../lib/layout';
 import { AllocationCard } from '../components/Allocation';
 import { SptCard, SptCodeSelect } from '../components/Spt';
-import { useMemo, useState } from 'react';
-import { HandCoins, Plus, Trash2, Copy, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, MoreHorizontal, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { HandCoins, Plus, Trash2, Copy, Upload, FolderTree, Pencil, Search, Eye, EyeOff, Landmark, Smartphone, Banknote, TrendingUp, Home, CreditCard, CalendarDays, ChevronRight, FileText, Link2, List, LayoutGrid, Rows3 } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { Account, AccountKind, AssetClass, Holding } from '../lib/types';
 import { balances, isLiquid } from '../lib/analytics';
@@ -52,7 +54,7 @@ function CurrencyCard({ data }: { data: ViewProps['data'] }) {
   const net = rows.reduce((s, r) => s + r.netIdr, 0);
   return (
     <Card title="Portfolio by currency" className="mt" action={<span className="row" style={{ gap: 10, alignItems: 'center' }}><span className="small"><b>{money(net)}</b> · ≈ <b>{usdOf(data.settings, net)}</b></span><ExportMenu build={() => currencySpec(data)} /></span>}>
-      <div className="scroll-x"><table className="table">
+      <div className="scroll-x"><Table primary={2}>
         <thead><tr><th>Currency</th><th className="r">Amount</th><th className="r">In rupiah</th><th className="r">In US$</th><th className="r hide-m">Share of assets</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.code}>
@@ -62,7 +64,7 @@ function CurrencyCard({ data }: { data: ViewProps['data'] }) {
             <td className="r" style={{ whiteSpace: 'nowrap' }}>{usdOf(data.settings, r.netIdr)}</td>
             <td className="r small hide-m">{Math.round(r.share * 100)}%</td>
           </tr>))}</tbody>
-      </table></div>
+      </Table></div>
       <div className="small muted mt-s">Includes app positions in their own currency (US stocks in USD). US$ at USD/IDR {fmtRate(rateOf(data.settings, 'USD'))}.</div>
     </Card>
   );
@@ -231,9 +233,13 @@ function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: Vi
   const [loanFocus, setLoanFocus] = useState<string>();
   const show = (v: string) => { setTab(v); try { localStorage.setItem('finplan.wealthTab', v); } catch { /* */ } };
   useIntent(['wealthTab', 'loan', 'newAccount'], (i) => { if (i.t === 'wealthTab') show(i.tab); else if (i.t === 'loan') { show('loans'); setLoanFocus(i.id); } else if (i.t === 'newAccount' && i.loan) show('loans'); });
+  const label = tabs.some((t) => t.v === tab) ? WEALTH_TABS[tab].label : '';
+  useEffect(() => { setCrumb(label); return () => setCrumb(''); }, [label]);
+  const swipe = useSwipe((step) => { const i = tabs.findIndex((t) => t.v === tab), t = tabs[i + step]; if (i >= 0 && t) show(t.v); });
   return (
-    <div className="mt" id="wealth-tabs">
-      <div className="tabs-row">{tabs.map((t) => <button key={t.v} className={`chip ${tab === t.v ? 'on' : ''}`} onClick={() => pick(t.v)}>{t.l}</button>)}</div>
+    <div className="mt" id="wealth-tabs" {...swipe}>
+      <ScrollRow className="tabs-row">{tabs.map((t) => <button key={t.v} className={`chip ${tab === t.v ? 'on' : ''}`} aria-pressed={tab === t.v} onClick={() => pick(t.v)}>{t.l}</button>)}</ScrollRow>
+      <div className="tab-body" key={tab}>
       {tab === 'split' && cur === 'all' && <IncomeSplit data={full} update={update} />}
       {tab === 'alloc' && <AllocationCard data={data} update={update} />}
       {tab === 'growth' && <GrowthCard data={data} />}
@@ -242,6 +248,7 @@ function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: Vi
       {tab === 'year' && data.accounts.length > 0 && <ByYear data={data} />}
       {tab === 'loans' && <LoansCard data={data} update={update} focusId={loanFocus} onEdit={onEditLoan} onNew={onNewLoan} />}
       {tab === 'spt' && <SptCard data={full} update={update} />}
+      </div>
     </div>
   );
 }
@@ -279,7 +286,6 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   type View = 'compact' | 'cards' | 'table';
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem('finplan.wealthView2') as View) || 'compact'; } catch { return 'compact'; } });
   const pickView = (v: View) => { setView(v); try { localStorage.setItem('finplan.wealthView2', v); } catch { /* */ } };
-  const [menu, setMenu] = useState(false);
   const [stmt, setStmt] = useState(false);
   const [showCalc, setShowCalc] = useState(false);
   const [by, setBy] = useState<GroupBy>(() => { try { return (localStorage.getItem('finplan.wealthGroup') as GroupBy) || 'type'; } catch { return 'type'; } });
@@ -310,32 +316,24 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const setHoldingYear = (id: string, y?: string) => update((d) => syncAccounts({ ...d, holdings: d.holdings.map((h) => (h.id === id ? { ...h, opened: y } : h)) }));
   return (
     <>
-      <div className="page-head wealth-head">
-        <div><h1>Portfolio</h1><div className="sub hide-m">Accounts, investments and debts — update balances weekly</div></div>
-        <div className="row" style={{ gap: 6 }}>
-          <button className="btn primary" onClick={() => setEdit('new')}><Plus size={16} /> <span className="hide-m">Add account</span></button>
-          <div className="menu-wrap">
-            <button className="btn" aria-label="More actions" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><MoreHorizontal size={16} /></button>
-            {menu && <div className="menu-backdrop" onClick={() => setMenu(false)} />}
-            {menu && <div className="menu" onClick={() => setMenu(false)}>
-              <button onClick={() => openImport?.('auto')}><Upload size={15} /> Import data</button>
-              <button onClick={() => setStmt(true)}><FileText size={15} /> Import e-statement</button>
-              <button onClick={() => { setBulkIds(undefined); setBulkEdit(true); }}><Table2 size={15} /> Bulk edit</button>
-              <button onClick={() => setGroupEdit('')}><FolderTree size={15} /> Groups</button>
-              <button onClick={() => setReveal((v) => !v)}>{reveal ? <EyeOff size={15} /> : <Eye size={15} />} {reveal ? 'Hide account numbers' : 'Show account numbers'}</button>
-              <button onClick={() => go('connections')}><Link2 size={15} /> Connect apps</button>
-            </div>}
-          </div>
-        </div>
-      </div>
+      <PageHeader title="Portfolio" sub="Accounts, investments and debts — update balances weekly"
+        actions={[{ label: 'Add account', icon: <Plus size={18} />, primary: true, fab: 'main', onClick: () => setEdit('new') }]}
+        menu={<>
+          <button onClick={() => openImport?.('auto')}><Upload size={15} /> Import data</button>
+          <button onClick={() => setStmt(true)}><FileText size={15} /> Import e-statement</button>
+          <button onClick={() => { setBulkIds(undefined); setBulkEdit(true); }}><Table2 size={15} /> Bulk edit</button>
+          <button onClick={() => setGroupEdit('')}><FolderTree size={15} /> Groups</button>
+          <button onClick={() => setReveal((v) => !v)}>{reveal ? <EyeOff size={15} /> : <Eye size={15} />} {reveal ? 'Hide account numbers' : 'Show account numbers'}</button>
+          <button onClick={() => go('connections')}><Link2 size={15} /> Connect apps</button>
+        </>} />
       {stmt && <StatementImport data={full} update={update} portfolio={cur} onClose={() => setStmt(false)} />}
       <PortfolioBar data={full} cur={cur} onPick={pick} onEdit={setPfEdit} />
-      {owners.length > 1 && <div className="pf-bar" role="group" aria-label="Pemilik"><span className="small muted pf-label">Pemilik:</span>
-        {['all', ...owners].map((o) => <span key={o} className={`chip pf-chip ${owner === o ? 'on' : ''}`}><button className="pf-pick" onClick={() => setOwnerPick(o)} aria-pressed={owner === o}>{o === 'all' ? 'Semua' : o}</button></span>)}</div>}
+      {owners.length > 1 && <ScrollRow className="pf-bar" role="group" aria-label="Pemilik"><span className="small muted pf-label">Pemilik:</span>
+        {['all', ...owners].map((o) => <span key={o} className={`chip pf-chip ${owner === o ? 'on' : ''}`}><button className="pf-pick" onClick={() => setOwnerPick(o)} aria-pressed={owner === o}>{o === 'all' ? 'Semua' : o}</button></span>)}</ScrollRow>}
       <DemoBanner data={full} update={update} />
       {view === 'compact' ? (
         <div className="card w-sum clickable" role="button" tabIndex={0} title="Tap to see how net worth is calculated" onClick={() => setShowCalc(true)} onKeyDown={(e) => { if (e.key === 'Enter') setShowCalc(true); }}>
-          <div className="w-nw"><span className="small muted">Net worth{cur !== 'all' && <> · {pfs.find((p) => p.id === cur)?.name}</>}</span><b>{money(b.netWorth, true)}</b><span className="small muted">≈ {usdOf(data.settings, b.netWorth)}</span></div>
+          <div className="w-nw"><span className="small muted">Net worth{cur !== 'all' && <> · {pfs.find((p) => p.id === cur)?.name}</>}</span><b><CountUp value={b.netWorth} format={(n) => money(n, true)} /></b><span className="small muted">≈ {usdOf(data.settings, b.netWorth)}</span></div>
           <GrowthBadges data={data} />
           <div className="w-mini"><span className="small muted">Assets</span><b>{money(b.assets, true)}</b></div>
           <div className="w-mini"><span className="small muted">− Debt</span><b className="neg">{money(b.liabilities, true)}</b></div>
@@ -343,10 +341,10 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
           <div className="w-eq small muted">Net worth = assets − debt (cash is part of assets). <span className="linklike">Tap to see the calculation{data.accounts.some((a) => a.needsBalance || (!a.balance && !a.synced)) ? ' and what is not counted' : ''} ›</span></div>
         </div>
       ) : <div className="grid g4 keep">
-        <div onClick={() => setShowCalc(true)} className="clickable" title="Tap to see how net worth is calculated"><Stat label="Net worth" value={money(b.netWorth, true)} delta={<>{`≈ ${usdOf(data.settings, b.netWorth)} · how? ›`} <GrowthBadges data={data} /></>} /></div>
-        <Stat label="Total assets" value={money(b.assets, true)} delta={`≈ ${usdOf(data.settings, b.assets)}`} />
-        <Stat label="Liquid cash" value={money(b.liquid, true)} delta={`≈ ${usdOf(data.settings, b.liquid)}`} />
-        <Stat label="Debt" value={money(b.liabilities, true)} delta={b.debtPayments ? `${money(b.debtPayments)}/mo payments` : undefined} />
+        <div onClick={() => setShowCalc(true)} className="clickable" title="Tap to see how net worth is calculated"><Stat label="Net worth" value={<CountUp value={b.netWorth} format={(n) => money(n, true)} />} full={money(b.netWorth)} delta={<>{`≈ ${usdOf(data.settings, b.netWorth)} · how? ›`} <GrowthBadges data={data} /></>} /></div>
+        <Stat label="Total assets" value={<CountUp value={b.assets} format={(n) => money(n, true)} />} full={money(b.assets)} delta={`≈ ${usdOf(data.settings, b.assets)}`} />
+        <Stat label="Liquid cash" value={<CountUp value={b.liquid} format={(n) => money(n, true)} />} full={money(b.liquid)} delta={`≈ ${usdOf(data.settings, b.liquid)}`} />
+        <Stat label="Debt" value={<CountUp value={b.liabilities} format={(n) => money(n, true)} />} full={money(b.liabilities)} delta={b.debtPayments ? `${money(b.debtPayments)}/mo payments` : undefined} />
       </div>}
       <div className="w-tools mt-s">
         <Seg value={by} onChange={pickBy} options={[{ v: 'type', l: 'Type' }, { v: 'bank', l: 'Bank' }, { v: 'currency', l: 'Currency' }]} />
@@ -402,7 +400,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {cur === 'all' && pfs.length > 1 && <PortfoliosCard data={full} onPick={pick} />}
       {cur !== 'all' && <ProjectionCard data={full} pid={cur} name={pfs.find((p) => p.id === cur)?.name || ''} />}
       <MoreTabs data={data} full={full} cur={cur} update={update} onEditLoan={open} onNewLoan={newLoan} />
-      {!data.accounts.length && <Card className="mt"><div className="empty">Add your bank accounts, e-wallets (GoPay, OVO, DANA…), investments (stocks, mutual funds, SBN, gold, crypto) and debts (KPR, car loan, credit cards, paylater).</div></Card>}
+      {!data.accounts.length && <Card className="mt"><Empty action={{ label: 'Add your first account', onClick: () => setEdit('new') }}>Add your bank accounts, e-wallets (GoPay, OVO, DANA…), investments (stocks, mutual funds, SBN, gold, crypto) and debts (KPR, car loan, credit cards, paylater).</Empty></Card>}
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}
       {groupEdit !== null && <GroupsModal data={full} update={update} start={groupEdit} onClose={() => setGroupEdit(null)} />}
@@ -588,7 +586,7 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
       <Card title="Accounts" className="mt" action={<TableTools sel={sel} build={build} />}>
         <SelScope sel={sel}>
         <SelectionBar sel={sel} noun="Accounts" actions={actions} />
-        <div className="scroll-x"><table className="table wealth-table">
+        <div className="scroll-x"><Table className="table wealth-table" primary={9}>
           <thead><tr><th className="sel-col"><SelHead sel={sel} label="Select all accounts" /></th><th>Account</th><th className="hide-m">{by === 'bank' ? 'Type' : 'Bank / app'}</th><th className="hide-m">Account no.</th><th>Currency</th><th>Since</th><th className="hide-m">Age</th><th className="r">Interest</th><th className="hide-m">Duration</th><th className="r">Balance</th><th className="r sortable" aria-sort={sortBy === 'last' ? 'descending' : 'none'}><button className="linklike" onClick={() => setSortBy(sortBy === 'last' ? null : 'last')} title="Change since the previous update (click to sort)">Δ last{sortBy === 'last' ? ' ↓' : ''}</button></th><th className="r hide-m sortable" aria-sort={sortBy === 'mom' ? 'descending' : 'none'}><button className="linklike" onClick={() => setSortBy(sortBy === 'mom' ? null : 'mom')} title="Change since the end of last month (click to sort)">Δ MoM{sortBy === 'mom' ? ' ↓' : ''}</button></th><th className="hide-m">Updated</th></tr></thead>
           <tbody>{sections.map((g) => [
             <tr key={'g-' + g.name} className="group-row"><td className="sel-col"><input type="checkbox" className="sel-box" aria-label={`Select group ${g.name}`} checked={g.list.every((a) => sel.isSel(a.id))} onChange={() => sel.toggleGroup(g.list.map((a) => a.id))} /></td><td colSpan={8}><b>{g.name}</b> <span className="small muted">· {g.list.length}{(g as any).native != null ? ` · ${fmtFx((g as any).native, (g as any).code)}` : ''}{(g as any).code !== 'USD' ? ` · ≈ ${usdOf(data.settings, g.total)}` : ''}</span></td><td className={`r ${g.total < 0 ? 'neg' : ''}`} style={{ whiteSpace: 'nowrap' }}><b>{money(g.total)}</b></td><td /><td className="hide-m" /><td className="hide-m" /></tr>,
@@ -608,7 +606,7 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
               <td className={`r small hide-m ${deltaTone(chg(a).mom?.pct, a.kind === 'debt')}`} data-col="dmom" style={{ whiteSpace: 'nowrap' }} title={chg(a).mom ? `${money(chg(a).mom!.abs)} since ${fmtDate(chg(a).mom!.from)}` : undefined}>{deltaText(chg(a).mom?.pct) || <span className="muted">—</span>}</td>
               <td className="small muted hide-m" style={{ whiteSpace: 'nowrap' }}>{a.updatedAt ? fmtDate(a.updatedAt) : '—'}</td>
             </tr>))])}</tbody>
-        </table></div>
+        </Table></div>
         </SelScope>
         {ask === 'portfolio' && <PickModal title="Move to portfolio" label="Portfolio" options={pfs.map((p) => [p.id, p.name])} initial={cur === 'all' ? MAIN : cur} confirm="Move" note="Synced app accounts move too." onClose={() => setAsk(null)} onApply={(pid) => { patch((a) => withPortfolio(a, pid), `Moved to “${pfs.find((p) => p.id === pid)?.name}”`); sel.clear(); }} />}
         {ask === 'owner' && <PickModal title="Set owner" label="Owner (pemilik)" suggestions={ownerList(data)} allowEmpty confirm="Set owner" note="Leave empty to clear the owner (the main taxpayer then owns them)." onClose={() => setAsk(null)} onApply={(v) => patch((a) => ({ ...a, owner: v || undefined }), v ? `Owner “${v}”` : 'Owner cleared')} />}
@@ -635,7 +633,7 @@ function HoldingsTable({ hs, data, update, setHoldingYear }: { hs: { h: Holding;
       <Card title="Portfolio positions" className="mt" action={<TableTools sel={sel} build={build} />}>
           <SelScope sel={sel}>
           <SelectionBar sel={sel} noun="Positions" actions={[...exportActions(sel, build), { key: 'del', label: 'Delete manual positions', icon: <Trash2 size={14} />, danger: true, onClick: del }]} />
-          <div className="scroll-x"><table className="table wealth-table">
+          <div className="scroll-x"><Table primary={6} className="table wealth-table">
             <thead><tr><th className="sel-col"><SelHead sel={sel} label="Select all positions" /></th><th>Symbol</th><th className="hide-m">Name</th><th className="hide-m">Broker</th><th>Since</th><th className="hide-m">Age</th><th className="r">Value</th><th className="r">P/L</th></tr></thead>
             <tbody>{hs.map(({ h, v, pl }) => (
               <tr key={h.id} className={`${h.excluded ? 'muted' : ''} ${sel.isSel(h.id) ? 'picked' : ''}`} {...sel.press(h.id)}>
@@ -648,7 +646,7 @@ function HoldingsTable({ hs, data, update, setHoldingYear }: { hs: { h: Holding;
                 <td className="r" style={{ whiteSpace: 'nowrap' }}>{money(v)}</td>
                 <td className={`r ${pl == null ? 'muted' : pl >= 0 ? 'pos' : 'neg'}`}>{pl == null ? '—' : `${pl >= 0 ? '+' : ''}${(pl * 100).toFixed(1)}%`}</td>
               </tr>))}</tbody>
-          </table></div>
+          </Table></div>
           </SelScope>
       </Card>
     </>
@@ -664,7 +662,7 @@ function ByYear({ data }: { data: ViewProps['data'] }) {
   return (
     <Card title={<><CalendarDays size={17} style={{ verticalAlign: -3 }} /> Portfolio by year opened</>} className="mt" action={known.length ? <ExportMenu build={() => yearSpec(data)} /> : undefined}>
       {!known.length ? <div className="small muted">No years yet. Switch to <b>Table</b> and type the year each account was opened or each position first bought (or include a <i>Since</i> column when you import data).</div> : (
-        <div className="scroll-x"><table className="table year-table">
+        <div className="scroll-x"><Table className="table year-table">
           <thead><tr><th>Year</th><th className="hide-m">Items</th><th style={{ width: '40%' }}></th><th className="r">Assets today</th><th className="r">Share</th><th className="r">Debt</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={String(r.year)} className={r.year === 'unknown' ? 'muted' : ''}>
@@ -675,7 +673,7 @@ function ByYear({ data }: { data: ViewProps['data'] }) {
               <td className="r small">{((r.assets / totalAssets) * 100).toFixed(0)}%</td>
               <td className="r neg" style={{ whiteSpace: 'nowrap' }}>{r.debt ? `−${money(r.debt)}` : ''}</td>
             </tr>))}</tbody>
-        </table></div>
+        </Table></div>
       )}
       {known.length > 0 && unknown && <div className="small muted mt-s">{unknown.count} item{unknown.count === 1 ? '' : 's'} without a year. Add them in the table view.</div>}
       <div className="small muted mt-s">Current value of what you opened or bought in each year. Synced app accounts are counted per position.</div>
@@ -690,7 +688,7 @@ function PortfoliosCard({ data, onPick }: { data: ViewProps['data']; onPick: (v:
   const sum = (k: 'assets' | 'debt' | 'net' | 'count') => rows.reduce((s, r) => s + r[k], 0);
   return (
     <Card title="Portfolios" className="mt" action={<span className="small muted">tap one to open it</span>}>
-      <div className="scroll-x"><table className="table pf-table">
+      <div className="scroll-x"><Table primary={3} className="table pf-table">
         <thead><tr><th>Portfolio</th><th className="r hide-m">Assets</th><th className="r hide-m">Debt</th><th className="r">Net worth</th><th className="r">Share</th><th className="r hide-m">Accounts</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.id} className="clickable" onClick={() => onPick(r.id)}>
@@ -700,7 +698,7 @@ function PortfoliosCard({ data, onPick }: { data: ViewProps['data']; onPick: (v:
           </tr>))}
           <tr className="group-row"><td><b>Total</b></td><td className="r hide-m">{money(sum('assets'))}</td><td className="r hide-m neg">{sum('debt') ? money(sum('debt')) : '—'}</td><td className="r"><b>{money(sum('net'))}</b></td><td className="r">100%</td><td className="r hide-m">{sum('count')}</td></tr>
         </tbody>
-      </table></div>
+      </Table></div>
     </Card>
   );
 }

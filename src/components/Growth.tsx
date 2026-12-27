@@ -1,3 +1,4 @@
+import { Table } from './layout';
 import { useMemo } from 'react';
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { Account, AppData } from '../lib/types';
@@ -46,22 +47,22 @@ export function GrowthCard({ data }: { data: AppData }) {
             </BarChart>
           </ResponsiveContainer>
         </div>
-        <div className="scroll-x mt-s"><table className="table" data-testid="growth-months">
+        <div className="scroll-x mt-s"><Table data-testid="growth-months">
           <thead><tr><th>Month</th><th className="r">Value</th><th className="r">Change Rp</th><th className="r">Change %</th></tr></thead>
           <tbody>{[...rows].reverse().map((r) => (
             <tr key={r.month}><td>{monthLabel(r.month)}</td><td className="r">{money(r.value)}</td>
               <td className={`r ${r.abs == null ? '' : r.abs >= 0 ? 'pos' : 'neg'}`}>{r.abs == null ? '—' : signedMoney(r.abs)}</td>
               <td className={`r ${deltaTone(r.pct)}`}>{r.pct == null ? '—' : deltaText(r.pct)}</td></tr>))}</tbody>
-        </table></div>
+        </Table></div>
       </Card>
       <Card title="Every update" className="mt" action={<span className="small muted">change since the update before</span>}>
-        <div className="scroll-x"><table className="table" data-testid="growth-uploads">
+        <div className="scroll-x"><Table data-testid="growth-uploads">
           <thead><tr><th>Date</th><th>Source</th><th className="r">Value</th><th className="r">Change Rp</th><th className="r">Change %</th></tr></thead>
           <tbody>{ups.map((u) => (
             <tr key={u.date}><td>{fmtDate(u.date)}</td><td className="small muted">{u.source || '—'}</td><td className="r">{money(u.value)}</td>
               <td className={`r ${u.abs == null ? '' : u.abs >= 0 ? 'pos' : 'neg'}`}>{u.abs == null ? '—' : signedMoney(u.abs)}</td>
               <td className={`r ${deltaTone(u.pct)}`}>{u.pct == null ? '—' : deltaText(u.pct)}</td></tr>))}</tbody>
-        </table></div>
+        </Table></div>
         <div className="small muted mt-s">Changes include deposits and withdrawals, so they are not investment returns. Foreign-currency accounts move with the exchange rate.</div>
       </Card>
     </>

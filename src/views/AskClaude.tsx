@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/layout';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Send, Square, RotateCcw, Settings2, Eye, ShieldCheck, Sparkles, KeyRound } from 'lucide-react';
 import type { ViewProps } from '../App';
@@ -60,14 +61,10 @@ export default function AskClaude({ data, preset, onPresetUsed }: ViewProps & { 
 
   return (
     <div className="page ask">
-      <div className="page-head">
-        <div><h1><Bot size={24} style={{ verticalAlign: -4 }} /> Ask Claude</h1><div className="sub">Analysis of your own numbers: spending, debts, goals, portfolio and risk</div></div>
-        <div className="row">
-          <span className={`pill ${engine ? 'good' : ''}`}>{engine === 'claude' ? 'Claude · your Claude account' : engine === 'api' ? `Claude API · ${eng?.apiModel || DEFAULT_MODEL}` : 'Not set up'}</span>
-          {msgs.length > 0 && <button className="btn sm" disabled={busy} onClick={() => setMsgs([])}><RotateCcw size={14} /> New chat</button>}
-          {!eng?.claude && <button className="btn sm" onClick={() => setShowKey((v) => !v)}><Settings2 size={14} /> Settings</button>}
-        </div>
-      </div>
+      <PageHeader title={<><Bot size={24} style={{ verticalAlign: -4 }} /> Ask Claude</>} sub="Analysis of your own numbers: spending, debts, goals, portfolio and risk"
+        actions={[...(msgs.length > 0 ? [{ label: 'New chat', icon: <RotateCcw size={14} />, disabled: busy, onClick: () => setMsgs([]) }] : []), ...(!eng?.claude ? [{ label: 'Settings', icon: <Settings2 size={14} />, onClick: () => setShowKey((v) => !v) }] : [])]}>
+        <span className={`pill ${engine ? 'good' : ''}`}>{engine === 'claude' ? 'Claude · your Claude account' : engine === 'api' ? `Claude API · ${eng?.apiModel || DEFAULT_MODEL}` : 'Not set up'}</span>
+      </PageHeader>
 
       {(showKey || (eng && !engine)) && (
         <div className="card" style={{ marginBottom: 12 }}>
