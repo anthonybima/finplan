@@ -6,7 +6,7 @@ import { accountChange, changeSinceLastUpload, deltaText, deltaTone, monthOverMo
 import { fmtDate, money, monthLabel } from '../lib/format';
 import { Card } from './ui';
 
-const signedMoney = (n: number) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n))}`;
+export const signedMoney = (n: number) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n))}`;
 
 /** "▲ +2.4% since last update (12 Dec)" and "This month ▲ +1.1%": balance change of what `data` holds (already narrowed to a portfolio / owner). Rp amounts in the tooltips. */
 export function GrowthBadges({ data }: { data: AppData }) {

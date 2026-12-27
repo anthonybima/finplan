@@ -617,3 +617,15 @@ table[data-stack] > tbody > tr:not(:has(> td[data-c])) > td:empty { display: non
 }
 /* phone frame: keep sheets below the camera notch */
 .phone-scroll .modal { height: calc(100% - 46px); }
+
+/* Portfolio → Versions: timeline left, the chosen version right (stacked on narrow screens) */
+.ver { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.ver-list { max-height: 70vh; overflow-y: auto; }
+.ver-month { font-size: 12px; font-weight: 700; color: var(--muted); margin-top: 10px; }
+.ver-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; padding: 8px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ver-item.on { background: var(--brand-soft); border-radius: 8px; }
+.ver-item .r { text-align: right; }
+.ver-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s4); align-items: start; }
+html[data-bp=desktop] .ver .table :is(th, td) { padding-left: 6px; padding-right: 6px; font-size: 13px; }
+html:not([data-bp=desktop]) .ver { grid-template-columns: minmax(0, 1fr); }
+html:not([data-bp=desktop]) .ver-list { max-height: 40vh; }

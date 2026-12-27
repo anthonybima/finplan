@@ -15,6 +15,7 @@ import { useIntent } from '../lib/intent';
 import { KIND_LABEL } from '../lib/accountKinds';
 import { WEALTH_TABS } from '../lib/pages';
 import { AcctDelta, GrowthBadges, GrowthCard } from '../components/Growth';
+import { Versions } from '../components/Versions';
 import { accountChange, deltaText, deltaTone } from '../lib/growth';
 import { duplicateOf } from '../lib/history';
 
@@ -253,10 +254,10 @@ function NetWorthBreakdown({ data, onClose, onOpen }: { data: ViewProps['data'];
 }
 
 /** Extra sections as tabs, so the page stays one screen. */
-function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; update: ViewProps['update']; onEditLoan: (a: Account) => void; onNewLoan: (d: Direction) => void }) {
+function MoreTabs({ data, full, cur, owner, update, onEditLoan, onNewLoan }: { data: ViewProps['data']; full: ViewProps['data']; cur: string; owner: string; update: ViewProps['update']; onEditLoan: (a: Account) => void; onNewLoan: (d: Direction) => void }) {
   const fx = usedCurrencies(data).length > 0, drafts = (full.allocations || []).filter((a) => a.status === 'draft').length;
   const T = (v: string, extra = '') => ({ v, l: WEALTH_TABS[v].label + extra });
-  const tabs = [T('alloc'), T('growth'), ...(cur === 'all' ? [T('split', drafts ? ` (${drafts})` : '')] : []), T('currency'), ...(fx ? [T('rates')] : []), T('year'), T('loans'), T('spt')];
+  const tabs = [T('alloc'), T('growth'), T('versions'), ...(cur === 'all' ? [T('split', drafts ? ` (${drafts})` : '')] : []), T('currency'), ...(fx ? [T('rates')] : []), T('year'), T('loans'), T('spt')];
   const [tab, setTab] = useState(() => { try { return localStorage.getItem('finplan.wealthTab') || 'alloc'; } catch { return 'alloc'; } });
   const pick = (v: string) => { const n = tab === v ? 'none' : v; setTab(n); try { localStorage.setItem('finplan.wealthTab', n); } catch { /* */ } };
   const [loanFocus, setLoanFocus] = useState<string>();
@@ -272,6 +273,7 @@ function MoreTabs({ data, full, cur, update, onEditLoan, onNewLoan }: { data: Vi
       {tab === 'split' && cur === 'all' && <IncomeSplit data={full} update={update} />}
       {tab === 'alloc' && <AllocationCard data={data} update={update} />}
       {tab === 'growth' && <GrowthCard data={data} />}
+      {tab === 'versions' && <Versions data={full} pid={cur} owner={owner} />}
       {tab === 'currency' && <CurrencyCard data={data} update={update} />}
       {tab === 'rates' && fx && <RatesCard data={data} update={update} />}
       {tab === 'year' && data.accounts.length > 0 && <ByYear data={data} />}
@@ -420,7 +422,7 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {!bulkEdit && <InsuranceSection data={full} update={update} />}
       {cur === 'all' && pfs.length > 1 && <PortfoliosCard data={full} onPick={pick} />}
       {cur !== 'all' && <ProjectionCard data={full} pid={cur} name={pfs.find((p) => p.id === cur)?.name || ''} />}
-      <MoreTabs data={data} full={full} cur={cur} update={update} onEditLoan={open} onNewLoan={newLoan} />
+      <MoreTabs data={data} full={full} cur={cur} owner={owner} update={update} onEditLoan={open} onNewLoan={newLoan} />
       {!data.accounts.length && <Card className="mt"><Empty action={{ label: 'Add your first account', onClick: () => setEdit('new') }}>Add your bank accounts, e-wallets (GoPay, OVO, DANA…), investments (stocks, mutual funds, SBN, gold, crypto) and debts (KPR, car loan, credit cards, paylater).</Empty></Card>}
       {pfEdit !== null && <PortfolioModal data={full} start={pfEdit} onSaved={(id) => pick(id)} onDeleted={() => pick('all')} update={update} onClose={() => setPfEdit(null)} />}
       {showCalc && <NetWorthBreakdown data={data} onClose={() => setShowCalc(false)} onOpen={open} />}

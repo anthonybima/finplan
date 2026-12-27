@@ -2,7 +2,7 @@
  * Growth of a portfolio: how its balance changed between uploads and between month-ends (lib/history.ts holds the readings).
  * These are BALANCE changes (deposits and withdrawals included), so the UI calls them "change", never "return".
  */
-import type { Account, AppData, Snapshot } from './types';
+import type { Account, AppData, BalancePoint, Snapshot } from './types';
 import { addDays, monthKey, pct as fmtPct, today } from './format';
 import { balances, isLiquid } from './analytics';
 import { ownerData, portfolioData, portfolioList, portfolioTotals } from './portfolios';
@@ -12,8 +12,8 @@ export interface MonthRow { month: string; value: number; abs: number | null; pc
 export interface UploadRow { date: string; source: string; value: number; abs: number | null; pct: number | null }
 export interface SeriesPoint { date: string; total: number }
 
-const sign = (a: Account) => (a.kind === 'debt' ? -1 : 1); // a debt lowers the total
-const ratio = (abs: number, base: number) => (base ? abs / Math.abs(base) : null);
+export const sign = (a: Account): 1 | -1 => (a.kind === 'debt' ? -1 : 1); // a debt lowers the total
+export const ratio = (abs: number, base: number) => (base ? abs / Math.abs(base) : null);
 const endOfMonth = (m: string) => `${m}-31`; // sorts after every real day of that month
 const prevMonth = (m: string) => monthKey(addDays(`${m}-01`, -1));
 
@@ -22,9 +22,14 @@ export const scopeData = (d: AppData, pid = 'all', owner?: string): AppData => o
 
 /** Signed rupiah value of an account on a date (last reading on or before it), or null before its first reading. */
 export function valueAsOf(a: Account, date: string): number | null {
-  const h = a.history; let v: number | null = null;
-  if (h) for (const p of h) { if (p.d > date) break; v = p.v; }
-  return v == null ? null : v * sign(a);
+  const p = pointAsOf(a, date);
+  return p ? p.v * sign(a) : null;
+}
+/** The last reading of an account on or before a date (histories are sorted), if it had one by then. */
+export function pointAsOf(a: Account, date: string): BalancePoint | undefined {
+  let last: BalancePoint | undefined;
+  for (const p of a.history || []) { if (p.d > date) break; last = p; }
+  return last;
 }
 
 /** Totals on every date where any account in scope was read; each account carries its last known value forward. */
@@ -95,7 +100,7 @@ export const deltaTone = (p: number | null | undefined, invert = false): 'pos' |
 
 /** The data as it stood on `date`: accounts at their last reading then (accounts not yet read are left out). */
 export function dataAsOf(d: AppData, date: string): AppData {
-  const accounts = d.accounts.flatMap((a) => { const h = a.history?.filter((p) => p.d <= date).pop(); return h ? [{ ...a, balance: h.v, fxBalance: h.fx ?? a.fxBalance }] : []; });
+  const accounts = d.accounts.flatMap((a) => { const h = pointAsOf(a, date); return h ? [{ ...a, balance: h.v, fxBalance: h.fx ?? a.fxBalance }] : []; });
   return { ...d, accounts };
 }
 export const portfolioBreakdown = (d: AppData): NonNullable<Snapshot['byPortfolio']> => Object.fromEntries(portfolioTotals(d).map((p) => [p.id, { assets: Math.round(p.assets), debt: Math.round(p.debt), net: Math.round(p.net) }]));

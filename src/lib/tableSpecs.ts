@@ -16,8 +16,9 @@ import { loansOf } from './loans';
 import { FREQ, perYear, typeLabel, type Policy } from './insurance';
 import { MAIN, ownerOf, portfolioList, portfolioOf } from './portfolios';
 import { wealthByYear } from './wealthYears';
-import { accountChange } from './growth';
+import { accountChange, sign } from './growth';
 import type { SptResult } from './spt';
+import type { Comparison, PortfolioAt } from './versions';
 
 type Ids = Set<string> | null | undefined;
 const pick = <T extends { id: string }>(list: T[], ids: Ids) => (ids && ids.size ? list.filter((x) => ids.has(x.id)) : list);
@@ -143,5 +144,25 @@ export function ratesSpec(d: AppData): ExportSpec {
     title: 'Exchange rates', subtitle: 'Foreign currency to rupiah', filename: file('rates'),
     columns: [T('code', 'Pair'), { key: 'rate', label: 'Rate (Rp)', type: 'number' }, T('src', 'Source'), { key: 'at', label: 'As of', type: 'date' }, { key: 'n', label: 'Accounts', type: 'number' }],
     rows: used.map((c) => { const i = rateInfo(d.settings, c); return { code: `${c}/IDR`, rate: i.rate, src: i.src === 'default' ? 'approximate' : i.src === 'live' ? 'live' : 'typed', at: i.at ? i.at.slice(0, 10) : '', n: d.accounts.filter((a) => a.currency === c).length }; }),
+  };
+}
+
+/** Versions tab: the portfolio as of one version (full account numbers, debts negative). `scope` = portfolio / owner shown. */
+export function versionSpec(d: AppData, v: PortfolioAt, label: string, scope: string): ExportSpec {
+  return {
+    title: 'Portfolio version', subtitle: `${label} · ${scope}`, filename: `finplan-version-${v.date}`,
+    columns: [T('name', 'Account', 28), T('ref', 'Account no.'), T('group', 'Bank / app'), T('owner', 'Owner'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, { key: 'rate', label: 'Rate (Rp)', type: 'number' }, M('value', 'Value (Rp)')],
+    rows: v.accounts.map(({ account: a, value, fx, rate }) => ({ name: a.name, ref: a.accountNo || a.ref || '', group: groupOf(a) === 'Other' ? '' : groupOf(a), owner: ownerOf(a, d.settings), currency: a.currency || 'IDR', native: fx == null ? null : sign(a) * fx, rate: rate ?? null, value })),
+    totals: { value: 'sum' },
+  };
+}
+
+/** Versions tab: what changed between two versions. */
+export function comparisonSpec(c: Comparison, from: string, to: string, scope: string): ExportSpec {
+  return {
+    title: 'Version comparison', subtitle: `${from} → ${to} · ${scope}`, filename: file('compare'),
+    columns: [T('name', 'Account', 28), T('ref', 'Account no.'), T('status', 'Status'), M('before', 'Before (Rp)'), M('after', 'After (Rp)'), M('abs', 'Change (Rp)'), { key: 'pct', label: 'Change %', type: 'percent' }],
+    rows: c.rows.map((r) => ({ name: r.account.name, ref: r.account.accountNo || r.account.ref || '', status: r.status, before: r.before, after: r.after, abs: r.abs, pct: r.pct })),
+    totals: { before: 'sum', after: 'sum', abs: 'sum' },
   };
 }
