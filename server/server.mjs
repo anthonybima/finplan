@@ -12,7 +12,7 @@
  *   POST /api/password {key, newKey}          (Bearer) → {token}   (other sessions are signed out)
  *   GET  /api/data                            (Bearer) → {rev, data: AppData | null}; ETag, 304 on If-None-Match
  *   GET  /api/data/rev                        (Bearer) → {rev}
- *   PUT  /api/data {baseRev?, settings?, upsert?, delete?, replace?}   (Bearer) → {rev}
+ *   PUT  /api/data {baseRev?, settings?|settingsPatch?, upsert?, patch?, delete?, replace?}   (Bearer) → {rev}
  *   DELETE /api/data                          (Bearer) → {rev}     (wipe everything)
  *   GET  /api/data/export                     (Bearer) → AppData JSON download
  *   GET|POST /api/files, GET|PUT|DELETE /api/files/:id   (Bearer) legacy encrypted copies
@@ -116,6 +116,7 @@ for (const [name, c] of Object.entries(COLLECTIONS)) {
   c.del = db.prepare(`DELETE FROM ${name} WHERE uid=? AND id=?`);
   c.clear = db.prepare(`DELETE FROM ${name} WHERE uid=?`);
   c.all = db.prepare(`SELECT data FROM ${name} WHERE uid=? ORDER BY rowid`);
+  c.get = db.prepare(`SELECT data FROM ${name} WHERE uid=? AND id=?`);
 }
 const audit = (uid, event, detail) => run('INSERT INTO audit (at, uid, event, detail) VALUES (?,?,?,?)', new Date().toISOString(), uid, event, JSON.stringify(detail));
 
@@ -139,19 +140,23 @@ const goodKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 100;
 function applyData(uid, b, wipe = false) {
   if (!isObj(b)) throw new HttpError(400, 'Bad request');
   if (b.settings !== undefined && !isObj(b.settings)) throw new HttpError(400, 'settings must be an object');
+  if (b.settingsPatch !== undefined && (!isObj(b.settingsPatch) || b.settings !== undefined)) throw new HttpError(400, 'settingsPatch must be an object (not with settings)');
   const ops = {}; // collection → { up: row[], del: id[] }
-  for (const [field, kind] of [['upsert', 'up'], ['delete', 'del']]) {
+  // patch: {collection: [{<key>, field: value | null}]} merges the named fields into existing rows (null removes a field)
+  for (const [field, kind] of [['upsert', 'up'], ['delete', 'del'], ['patch', 'patch']]) {
     if (b[field] === undefined) continue;
     if (!isObj(b[field])) throw new HttpError(400, `${field} must be an object`);
     for (const [name, list] of Object.entries(b[field])) {
       const c = COLLECTIONS[name];
       if (!c) throw new HttpError(400, `Unknown collection ${name}`);
       if (!Array.isArray(list)) throw new HttpError(400, `${field}.${name} must be an array`);
-      for (const x of list) if (kind === 'up' ? !isObj(x) || !goodKey(x[c.key]) : !goodKey(x)) throw new HttpError(400, `Bad ${name} ${kind === 'up' ? 'row' : 'id'}`);
-      (ops[name] ??= { up: [], del: [] })[kind] = list;
+      for (const x of list) if (kind === 'del' ? !goodKey(x) : !isObj(x) || !goodKey(x[c.key])) throw new HttpError(400, `Bad ${name} ${kind === 'del' ? 'id' : 'row'}`);
+      (ops[name] ??= { up: [], del: [], patch: [] })[kind] = list;
     }
   }
-  const counts = { up: 0, del: 0, settings: b.settings !== undefined, replace: !!(b.replace || wipe) };
+  const counts = { up: 0, del: 0, patched: 0, missing: 0, settings: b.settings !== undefined || b.settingsPatch !== undefined, replace: !!(b.replace || wipe) };
+  /** Shallow merge; null deletes a field; the key field is never changed. */
+  const merge = (base, p, key) => { const o = { ...base }; for (const [k, v] of Object.entries(p)) if (k !== key) { if (v === null) delete o[k]; else o[k] = v; } return o; };
   const rev = tx(() => {
     run('INSERT INTO user_data (uid) VALUES (?) ON CONFLICT(uid) DO NOTHING', uid);
     const cur = one('SELECT rev, settings FROM user_data WHERE uid=?', uid);
@@ -162,14 +167,21 @@ function applyData(uid, b, wipe = false) {
       const c = COLLECTIONS[name];
       for (const id of o.del || []) c.del.run(uid, id);
       for (const r of o.up || []) c.upsert.run(uid, r[c.key], ...Object.values(c.cols).map((f) => f(r)), rev, JSON.stringify(r));
+      for (const p of o.patch || []) {
+        const row = c.get.get(uid, p[c.key]);
+        if (!row) { counts.missing++; continue; }
+        const r = merge(JSON.parse(row.data), p, c.key);
+        c.upsert.run(uid, r[c.key], ...Object.values(c.cols).map((f) => f(r)), rev, JSON.stringify(r)); counts.patched++;
+      }
       counts.up += o.up?.length || 0; counts.del += o.del?.length || 0;
     }
-    const settings = wipe ? null : b.settings !== undefined ? JSON.stringify(b.settings) : cur.settings;
+    const settings = wipe ? null : b.settings !== undefined ? JSON.stringify(b.settings)
+      : b.settingsPatch !== undefined ? JSON.stringify(merge(JSON.parse(cur.settings || '{}'), b.settingsPatch, '')) : cur.settings;
     run('UPDATE user_data SET rev=?, settings=?, version=1, updated=? WHERE uid=?', rev, settings, new Date().toISOString(), uid);
     audit(uid, wipe ? 'data.delete' : 'data.put', counts);
     return rev;
   });
-  return { rev };
+  return { rev, ...(counts.patched || counts.missing ? { patched: counts.patched, missing: counts.missing } : {}) };
 }
 
 /* ---- backups (VACUUM INTO, newest 14 kept) and one-time import of the old JSON files */
@@ -790,7 +802,7 @@ const MCP_TOOLS = [
   { name: 'whoami', title: 'Which FinPlan Cloud account', description: 'The FinPlan Cloud account (email) this connector is signed in to, how many legacy encrypted copies it holds, and the FinPlan data revision.', inputSchema: { type: 'object', properties: {} }, annotations: RO },
   { name: 'data_rev', title: 'FinPlan data revision', description: 'Returns {rev}: the revision number of the FinPlan data on the server (cheap change check).', inputSchema: { type: 'object', properties: {} }, annotations: RO },
   { name: 'data_get', title: 'Read the FinPlan data (in parts)', description: 'Returns part of JSON.stringify({rev, data}) where data is the whole FinPlan AppData (or null if none yet): {rev, size, offset, data}. Call with offset 0, then offset+data.length until offset reaches size. Max 150000 characters per call.', inputSchema: { type: 'object', properties: { offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: 150000 } } }, annotations: RO },
-  { name: 'data_put', title: 'Save FinPlan data (in parts)', description: 'Uploads a JSON string in parts of at most 200000 characters: {baseRev?, settings?, upsert?: {collection: rows[]}, delete?: {collection: ids[]}, replace?: boolean} (same as PUT /api/data). First call: no upload_id (one is returned). Last call: done=true; returns {rev}.', inputSchema: { type: 'object', properties: { upload_id: { type: 'string' }, data: { type: 'string', maxLength: PART }, done: { type: 'boolean' } }, required: ['data'] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: 'data_put', title: 'Save FinPlan data (in parts)', description: 'Uploads a JSON string in parts of at most 200000 characters: {baseRev?, settings? | settingsPatch? (shallow merge, null removes), upsert?: {collection: rows[]}, patch?: {collection: [{id, field: value|null}]} (merge fields into existing rows), delete?: {collection: ids[]}, replace?: boolean} (same as PUT /api/data). First call: no upload_id (one is returned). Last call: done=true; returns {rev}.', inputSchema: { type: 'object', properties: { upload_id: { type: 'string' }, data: { type: 'string', maxLength: PART }, done: { type: 'boolean' } }, required: ['data'] }, annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: 'list_sync_copies', title: 'List encrypted FinPlan copies', description: 'Lists the legacy end-to-end encrypted FinPlan sync copies (one per FinPlan user): id, name, modifiedTime, size, appProperties {rev, device, user, accountName}. The contents are ciphertext only.', inputSchema: { type: 'object', properties: {} }, annotations: RO },
   { name: 'read_sync_copy', title: 'Read an encrypted copy (in parts)', description: 'Returns part of an encrypted copy: {size, offset, data}. Call with offset 0, then offset+data.length until offset reaches size. Max 200000 characters per call.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: PART } }, required: ['id'] }, annotations: RO },
   { name: 'write_sync_copy', title: 'Save an encrypted copy (in parts)', description: 'Uploads an encrypted copy in parts of at most 200000 characters. First call: no upload_id (one is returned). Last call: done=true with appProperties, optional name, and id to overwrite an existing copy (omit id to create one). Returns the saved copy\'s metadata.', inputSchema: { type: 'object', properties: { upload_id: { type: 'string' }, data: { type: 'string', maxLength: PART }, done: { type: 'boolean' }, id: { type: 'string' }, name: { type: 'string' }, appProperties: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['data'] }, annotations: { readOnlyHint: false, destructiveHint: false } },
