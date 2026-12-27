@@ -66,7 +66,7 @@ export function sptTables(r: SptResult, compact = false): Table[] {
   return [A, B, C, D, E, ...(r.final.length ? [F] : []), ...(r.family.length ? [G] : [])];
 }
 
-/** One line per currency (assets and debts apart): units, effective rate at 31 Dec = rupiah ÷ units, average cost rate = Σ units × cost rate ÷ Σ units. */
+/** One line per currency (assets and debts apart): units, effective rate at 31 Dec = rupiah ÷ units, weighted kurs perolehan = Σ units × cost rate ÷ Σ units. */
 export function sptRates(r: SptResult) {
   const rows = [...r.harta.map((h) => ({ ...h, pos: 'Harta', idr: h.nilaiSaatIni })), ...r.utang.map((u) => ({ ...u, pos: 'Utang', idr: u.saldo }))].filter((x) => x.currency && x.fxAmount != null);
   const groups = new Map<string, typeof rows>();
@@ -78,7 +78,7 @@ export function sptRates(r: SptResult) {
       currency: xs[0].currency!, pos: xs[0].pos, units,
       rate: units ? add(xs.map((x) => x.idr)) / units : 0,
       avg: costUnits ? add(cost.map((x) => x.fxAmount! * x.rateCost!)) / costUnits : 0,
-      source: [...new Set([...xs.map((x) => x.rateSource), ...(cost.length ? ['kurs rata-rata (perolehan)'] : [])].filter(Boolean))].join(', '),
+      source: [...new Set([...xs.map((x) => x.rateSource), ...(cost.length ? ['kurs perolehan'] : [])].filter(Boolean))].join(', '),
     };
   }).sort((a, z) => a.currency.localeCompare(z.currency) || a.pos.localeCompare(z.pos));
 }
@@ -133,7 +133,7 @@ export async function sptWorkbook(r: SptResult): Promise<Uint8Array> {
   }
   const rates = sptRates(r);
   if (rates.length) addAoaSheet(XLSX, wb, 'Kurs', [
-    [DISCLAIMER], [`Kurs yang dipakai — 31 Desember ${r.year}`], [], ['Mata uang', 'Posisi', 'Jumlah valas', 'Kurs 31 Des (Rp)', 'Kurs perolehan rata-rata (Rp)', 'Sumber'],
+    [DISCLAIMER], [`Kurs yang dipakai — 31 Desember ${r.year}`], [], ['Mata uang', 'Posisi', 'Jumlah valas', 'Kurs 31 Des (Rp)', 'Kurs perolehan (Rp)', 'Sumber'],
     ...rates.map((x) => [x.currency, x.pos, x.units, x.rate, x.avg || '', x.source]),
   ], [12, 10, 18, 18, 28, 44], DEC);
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as Uint8Array;

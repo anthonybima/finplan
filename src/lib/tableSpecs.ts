@@ -10,7 +10,7 @@ import { groupOf } from './institutions';
 import { KIND_LABEL } from './accountKinds';
 import { ASSUMPTIONS } from './risk';
 import { SOURCE_LABEL, costIDR, valueIDR } from './holdings';
-import { isFx, rateInfo, rateFor, fxGain, usedCurrencies, exposure, ccyInfo } from './fx';
+import { isFx, rateInfo, rateOf, fxGain, usedCurrencies, exposure, ccyInfo } from './fx';
 import { fxSummary } from './fxCost';
 import { loansOf } from './loans';
 import { FREQ, perYear, typeLabel, type Policy } from './insurance';
@@ -39,7 +39,7 @@ export function accountsSpec(d: AppData, ids: Ids, pf = 'all', all = d.accounts)
       name: a.name, group: groupOf(a) === 'Other' ? '' : groupOf(a), kind: KIND_LABEL[a.kind] + (a.assetClass && a.kind !== 'debt' ? ` · ${short(a.assetClass)}` : ''), owner: ownerOf(a, d.settings),
       portfolio: pfs.find((p) => p.id === portfolioOf(a))?.name || 'Personal', ref: a.accountNo || a.ref || '', currency: a.currency || 'IDR',
       native: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * (isFx(a) ? a.fxBalance ?? 0 : a.balance), balance: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * a.balance,
-      avgRate: isFx(a) ? a.avgRate ?? null : null, liveRate: isFx(a) ? rateFor(a, d.settings) : null, fxGain: fxGain(a, d.settings)?.abs ?? null,
+      avgRate: isFx(a) ? a.avgRate ?? null : null, liveRate: isFx(a) ? rateOf(d.settings, a.currency) : null, fxGain: fxGain(a, d.settings)?.abs ?? null,
       rate: a.interestRate != null ? a.interestRate / 100 : null, opened: a.opened?.slice(0, 4) || '', maturity: a.maturity, updated: a.updatedAt,
     })),
     totals: { balance: 'sum', fxGain: 'sum' },

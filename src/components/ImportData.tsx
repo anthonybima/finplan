@@ -9,7 +9,7 @@ import { PortfolioReview, NumIn } from './SmartScan';
 import { availableEngines, askVision, runScan, scanPrompt, normaliseAI, type Engines, type ScanResult } from '../lib/smartScan';
 import { knownGroups } from '../lib/institutions';
 import { cleanNo, refOf } from '../lib/accountNo';
-import { CURRENCIES, amountIdr } from '../lib/fx';
+import { CURRENCIES, toIdr } from '../lib/fx';
 import {
   accountsPrompt, accountsSheet, aiToAccounts, applyAccounts, detectKind, gridToAccounts, gridToPortfolio, guessAccountMap, guessPortfolioMap,
   isExampleAccount, isExamplePosition, jsonToTables, portfolioSheet, readGrids, sourceFromGrid, textToGrids, toCSV, workbook, type AccountMap, type AccountRow, type Grid, type PortfolioMap, type TableKind,
@@ -133,7 +133,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
   };
 
   const manual = data.accounts.filter((a) => !a.synced);
-  const sumIDR = useMemo(() => acct.filter((a) => a.include).reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * amountIdr({ currency: a.currency, rate: a.ownRate ?? data.accounts.find((x) => x.id === a.match && x.currency === a.currency)?.rate }, data.settings, a.balance), 0), [acct, data.accounts, data.settings.usdIdr]);
+  const sumIDR = useMemo(() => acct.filter((a) => a.include).reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * toIdr(data.settings, a.currency, a.balance), 0), [acct, data.settings]);
   const setRow = (k: string, p: Partial<AccountRow>) => setAcct((rs) => rs.map((r) => (r.key === k ? { ...r, ...p } : r)));
   const acctTables = (tables || []).filter((t) => t.kind === 'accounts');
 
@@ -193,7 +193,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
                 <summary className="small">Columns in <b>{t.grid.name}</b>: name = “{t.grid.headers[t.amap.name] ?? '—'}”, balance = “{t.grid.headers[t.amap.balance] ?? 'last number'}”{t.amap.kind >= 0 ? `, type = “${t.grid.headers[t.amap.kind]}”` : ''} · change</summary>
                 <div className="row mt-s">
                   {(['name', 'balance', 'kind', 'currency', 'rate', 'payment', 'opened', 'acctNo', 'owner', 'status', 'group', 'avg', 'spt'] as const).map((k) => (
-                    <label key={k} className="small">{k === 'kind' ? 'Type' : k === 'rate' ? 'Interest %' : k === 'avg' ? 'Avg rate' : k === 'spt' ? 'Lapor SPT' : k === 'payment' ? 'Monthly payment' : k === 'opened' ? 'Since (year)' : k === 'acctNo' ? 'Account no.' : k === 'group' ? 'Bank / app' : k === 'owner' ? 'Owner' : k[0].toUpperCase() + k.slice(1)}<br />
+                    <label key={k} className="small">{k === 'kind' ? 'Type' : k === 'rate' ? 'Interest %' : k === 'avg' ? 'Kurs perolehan' : k === 'spt' ? 'Lapor SPT' : k === 'payment' ? 'Monthly payment' : k === 'opened' ? 'Since (year)' : k === 'acctNo' ? 'Account no.' : k === 'group' ? 'Bank / app' : k === 'owner' ? 'Owner' : k[0].toUpperCase() + k.slice(1)}<br />
                       <select className="input" value={t.amap[k]} onChange={(e) => remap(t, { [k]: Number(e.target.value) })}>
                         <option value={-1}>{k === 'balance' ? '(last amount in row, or none)' : '—'}</option>
                         {t.grid.headers.map((h, i) => <option key={i} value={i}>{h}</option>)}

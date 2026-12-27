@@ -6,7 +6,7 @@
 import type { Account, CategoryRule, Settings, Txn } from './types';
 import { addDays, parseAmount, parseDate } from './format';
 import { autoCategory } from './importer';
-import { rateFor, rateOf } from './fx';
+import { rateOf } from './fx';
 import { uid } from './store';
 import { extractJSON } from './smartScan';
 import { maskNumbers } from './estatement';
@@ -203,21 +203,20 @@ export function categoryFor(text: string, type: 'income' | 'expense', rules: Cat
 }
 
 export interface TxnOpts {
-  account?: Pick<Account, 'currency' | 'rate'>; settings: Pick<Settings, 'rules' | 'usdIdr' | 'fxRates'>;
+  account?: Pick<Account, 'currency'>; settings: Pick<Settings, 'rules' | 'usdIdr' | 'fxRates'>;
   split?: boolean;    // one Txn per item instead of one for the whole receipt
   category?: string;  // forces the category of the single Txn
   note?: string;      // replaces the generated note of the single Txn
 }
 const r2 = (n: number, ccy: string) => (ccy === 'IDR' || ccy === 'JPY' ? Math.round(n) : Math.round(n * 100) / 100);
-/** Amount in `to` currency (the account's) for an amount in `from` (the receipt's). `toRate` = the account's rate. */
-export const convertAmount = (s: TxnOpts['settings'], amount: number, from: string, to: string, toRate = rateOf(s as Settings, to)) => (from === to ? amount : r2((amount * rateOf(s as Settings, from)) / (toRate || 1), to));
+/** Amount in `to` currency (the account's) for an amount in `from` (the receipt's). */
+export const convertAmount = (s: TxnOpts['settings'], amount: number, from: string, to: string) => (from === to ? amount : r2((amount * rateOf(s as Settings, from)) / (rateOf(s as Settings, to) || 1), to));
 
 /** The Txn(s) of a reviewed receipt. Items are scaled so the parts add up to the total (tax, service and discounts spread proportionally). */
 export function toTxns(r: Receipt, o: TxnOpts): Txn[] {
   const acc = (o.account?.currency || 'IDR').toUpperCase(), ccy = (r.currency || 'IDR').toUpperCase();
   const type = r.kind === 'income' ? 'income' : 'expense';
-  const toRate = rateFor({ currency: acc, rate: o.account?.rate }, o.settings as Settings);
-  const conv = (n: number) => convertAmount(o.settings, n, ccy, acc, toRate);
+  const conv = (n: number) => convertAmount(o.settings, n, ccy, acc);
   const merchant = r.merchant.trim(), base = [merchant, r.invoiceNo].filter(Boolean).join(' · ') || (type === 'income' ? 'Invoice' : 'Receipt');
   const orig = ccy !== acc ? ` (${ccy} ${r.total.toLocaleString('en-US', { maximumFractionDigits: 2 })})` : '';
   const date = r.date || '';

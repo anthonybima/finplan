@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { AppData, HistorySrc, Settings } from './types';
+import type { Account, AppData, HistorySrc, Settings } from './types';
 import { seedHistory, withBalanceHistory } from './history';
 import { NEWS_SOURCES } from './news';
 import { today } from './format';
@@ -54,6 +54,8 @@ export function migrate(d: AppData): AppData {
     d.settings.feeds = [...new Set([...(d.settings.feeds || []), ...DEFAULT_FEEDS])];
     d.settings.newsV2 = true;
   }
+  // the former per-account "rate" was what the user paid: it is the kurs perolehan (a typed average rate)
+  d.accounts = d.accounts.map((a) => { const { rate, ...x } = a as Account & { rate?: number }; return rate! > 0 ? { ...x, avgRate: rate, avgRateAuto: false } : x; });
   return seedHistory(d); // accounts without a balance history get their first reading
 }
 

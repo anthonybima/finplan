@@ -54,7 +54,7 @@ export function withBalanceHistory(prev: AppData | null | undefined, next: AppDa
       else {
         // only the rate moved (average valuation): keep one market-rate reading per month, e.g. for the SPT on 31 Dec
         const last = h[h.length - 1];
-        if (cur.r && cur.r !== last.r && (last.r || a.rate)) out = last.d === cur.d ? [...h.slice(0, -1), { ...last, r: cur.r }] : addPoint(h.filter((p) => !(p.ro && p.d.slice(0, 7) === day.slice(0, 7))), { ...cur, ro: true });
+        if (cur.r && cur.r !== last.r && last.r) out = last.d === cur.d ? [...h.slice(0, -1), { ...last, r: cur.r }] : addPoint(h.filter((p) => !(p.ro && p.d.slice(0, 7) === day.slice(0, 7))), { ...cur, ro: true });
       }
     }
     if (out === a.history && a === raw) return raw;

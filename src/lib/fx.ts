@@ -2,8 +2,8 @@
  * Foreign-currency accounts (Mandiri USD, Rekening SGD…): the account keeps its amount in its own currency
  * (`fxBalance`, `currency`) and `balance` holds the rupiah value under the chosen valuation (`idrValue`: average
  * acquisition rate or live rate), so every total, chart and risk number stays in IDR. `revalueFx` recomputes it.
- * USD uses the app's USD/IDR rate (settings.usdIdr); other currencies live in settings.fxRates. An account may carry
- * its own manual rate (`Account.rate`), which wins for that account only: value accounts with `rateFor`, not `rateOf`.
+ * USD uses the app's USD/IDR rate (settings.usdIdr); other currencies live in settings.fxRates. That app rate is the market
+ * rate of every account; what the user paid is the account's average rate (`avgRate`, kurs perolehan).
  */
 import type { Account, AppData, Settings } from './types';
 import { getJSON } from './net';
@@ -39,14 +39,6 @@ export function rateInfo(s: Settings, ccy: string): FxRate {
   if (c === 'USD') return { rate: rateOf(s, 'USD'), at: s.usdIdrAt || '', src: s.usdIdrAt ? 'live' : 'manual' };
   return s.fxRates?.[c] || { rate: ccyInfo(c)?.fallback || 0, at: '', src: 'default' };
 }
-type Rated = Pick<Account, 'currency' | 'rate'>;
-/** Rupiah per 1 unit for one account: its own manual rate, else the app rate. */
-export const rateFor = (a: Rated, s: Settings) => (isFx(a) && a.rate) || rateOf(s, a.currency);
-export function rateForInfo(a: Rated, s: Settings): { rate: number; src: RateSrc | 'account' } {
-  return isFx(a) && a.rate ? { rate: a.rate, src: 'account' } : { rate: rateOf(s, a.currency), src: rateInfo(s, a.currency || 'IDR').src };
-}
-/** `amount` of the account's currency in rupiah at the account's rate. */
-export const amountIdr = (a: Rated, s: Settings, amount: number) => Math.round(amount * rateFor(a, s));
 /** Set an app-wide rate (USD → settings.usdIdr). */
 export function withRate(s: Settings, ccy: string, rate: number, src: RateSrc): Settings {
   const c = ccy.toUpperCase(); const at = new Date().toISOString();
@@ -59,18 +51,16 @@ export function withRate(s: Settings, ccy: string, rate: number, src: RateSrc): 
 export const nativeAmount = (a: Account) => (isFx(a) ? a.fxBalance ?? 0 : a.balance);
 export const toIdr = (s: Settings, ccy: string | undefined, amount: number) => Math.round(amount * rateOf(s, ccy));
 
-/** The rate an account is valued at: its average rate (kurs rata-rata) unless 'live' is chosen or no average is known. 'Live' = the account's rate (rateFor). */
-/** Rate behind an account's rupiah value: its own manual rate when set (the user's choice for that account), else the
- *  average rate under the "average" valuation, else the app rate. FX gain still compares rateFor with avgRate. */
-export const valuationRate = (a: Account, s: Settings) => (isFx(a) && a.rate ? a.rate : (a.valuation ?? s.fxValuation ?? 'average') === 'average' && a.avgRate! > 0 ? a.avgRate! : rateFor(a, s));
+/** Rate behind an account's rupiah value: its average rate (kurs perolehan) under the "average" valuation when known, else the market (app) rate. */
+export const valuationRate = (a: Account, s: Settings) => ((a.valuation ?? s.fxValuation ?? 'average') === 'average' && a.avgRate! > 0 ? a.avgRate! : rateOf(s, a.currency));
 /** Rupiah value of an account = fxBalance × valuationRate (rupiah accounts: `balance`). */
 export const idrValue = (a: Account, s: Settings) => (isFx(a) && a.fxBalance != null ? Math.round(a.fxBalance * valuationRate(a, s)) : a.balance);
-/** Market value = fxBalance × the account's rate (rateFor). */
-export const liveIdr = (a: Account, s: Settings) => (isFx(a) && a.fxBalance != null ? amountIdr(a, s, a.fxBalance) : a.balance);
+/** Market value = fxBalance × the app rate. */
+export const liveIdr = (a: Account, s: Settings) => (isFx(a) && a.fxBalance != null ? toIdr(s, a.currency, a.fxBalance) : a.balance);
 /** Unrealised FX gain in rupiah = fxBalance × (live − average), negated for debts; pct = (live − average) / average. */
 export function fxGain(a: Account, s: Settings): { abs: number; pct: number } | null {
   if (!isFx(a) || a.fxBalance == null || !(a.avgRate! > 0) || a.needsBalance) return null;
-  const sign = a.kind === 'debt' ? -1 : 1, live = rateFor(a, s);
+  const sign = a.kind === 'debt' ? -1 : 1, live = rateOf(s, a.currency);
   return { abs: sign * (Math.round(a.fxBalance * live) - Math.round(a.fxBalance * a.avgRate!)), pct: sign * (live / a.avgRate! - 1) };
 }
 

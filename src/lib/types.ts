@@ -46,8 +46,7 @@ export interface Account {
   group?: string;  // bank / app / insurer, e.g. "Mayapada": accounts are grouped by it in Portfolio
   currency?: string;    // account currency (ISO, e.g. USD, SGD); absent / IDR = rupiah
   fxBalance?: number;   // amount in that currency; `balance` is its rupiah value under the chosen valuation (lib/fx.ts idrValue)
-  rate?: number;        // manual rupiah per 1 unit of `currency` for this account only; empty = the app rate (lib/fx.ts rateFor)
-  avgRate?: number;     // rupiah per 1 unit of `currency`: the average acquisition rate (kurs rata-rata, lib/fxCost.ts)
+  avgRate?: number;     // rupiah per 1 unit of `currency`: the average acquisition rate (kurs perolehan, lib/fxCost.ts)
   avgRateAuto?: boolean; // false = typed by hand; otherwise maintained from balance changes
   valuation?: FxValuation; // overrides settings.fxValuation for this account
   maturity?: string;    // maturity date (bonds, time deposits), YYYY-MM-DD
