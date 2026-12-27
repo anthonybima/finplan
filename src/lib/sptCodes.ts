@@ -33,13 +33,16 @@ export const HARTA_CODES: SptCode[] = [
   H('303', '033', 'Obligasi korporasi', 'investasi'),
   H('304', '036', 'Reksadana', 'investasi'),
   H('309', '039', 'Investasi lainnya (kripto, emas digital, P2P)', 'investasi'),
-  H('401', '051', 'Mobil / motor pribadi', 'bergerak'),
-  H('403', '054', 'Kendaraan usaha', 'bergerak', true),
+  H('401', '043', 'Mobil / motor pribadi', 'bergerak'),
+  H('403', '043', 'Kendaraan usaha', 'bergerak', true),
   H('409', '059', 'Harta bergerak lainnya (logam mulia, perhiasan)', 'bergerak'),
-  H('501', '041', 'Tanah dan/atau bangunan tempat tinggal', 'tidakBergerak'),
-  H('502', '042', 'Rumah toko / bangunan usaha', 'tidakBergerak', true),
-  H('509', '049', 'Harta tidak bergerak lainnya', 'tidakBergerak'),
+  H('501', '061', 'Tanah dan/atau bangunan tempat tinggal', 'tidakBergerak'),
+  H('502', '062', 'Rumah toko / bangunan usaha', 'tidakBergerak', true),
+  H('509', '069', 'Harta tidak bergerak lainnya', 'tidakBergerak'),
 ];
+
+/** Codes of the old 1770 form (PER-36/PJ/2015) that have no row of their own above → the nearest Coretax code (for importing last year's SPT). */
+export const LEGACY_EXTRA: Record<string, string> = { '022': '209', '031': '301', '035': '303', '037': '309', '038': '309', '041': '401', '042': '401', '049': '409', '051': '409', '052': '409', '053': '409', '054': '409', '055': '409', '063': '509' };
 
 export const UTANG_CODES: SptCode[] = [
   H('101', '', 'Utang bank / LKBB (KPR, leasing, kartu kredit)', 'utang', true),

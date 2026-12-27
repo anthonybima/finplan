@@ -2,7 +2,7 @@ import { serverMode } from './lib/serverCloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, ShieldAlert, Sparkles, Newspaper, CalendarCheck, Settings as Cog, Plus, Menu, Plug, Lock, LogOut, CandlestickChart, Monitor, Bot,
-  Activity, Search, Camera,
+  Activity, Search, Camera, Box,
 } from 'lucide-react';
 import { useAppData, type Update } from './lib/store';
 import type { Session } from './lib/auth';
@@ -45,13 +45,14 @@ import SettingsView from './views/SettingsView';
 import Connections from './views/Connections';
 import Markets from './views/Markets';
 import Recap from './views/Recap';
+import Visualize from './views/Visualize';
 import { useViewMode } from './lib/viewMode';
 import { PAGES, type Page } from './lib/pages';
 
 export type { Page };
 export interface ViewProps { data: AppData; update: Update; go: (p: Page) => void; openImport?: (what?: 'auto' | 'accounts' | 'portfolio') => void; askClaude?: (question: string) => void; enterBalances?: (ids: string[]) => void }
 
-const ICON: Record<Page, typeof LayoutDashboard> = { home: LayoutDashboard, markets: CandlestickChart, recap: Activity, txns: ArrowLeftRight, plan: Target, wealth: Wallet, connections: Plug, analyst: LineChart, risk: ShieldAlert, advice: Sparkles, ask: Bot, news: Newspaper, weekly: CalendarCheck, settings: Cog };
+const ICON: Record<Page, typeof LayoutDashboard> = { home: LayoutDashboard, markets: CandlestickChart, recap: Activity, txns: ArrowLeftRight, plan: Target, wealth: Wallet, connections: Plug, analyst: LineChart, visualize: Box, risk: ShieldAlert, advice: Sparkles, ask: Bot, news: Newspaper, weekly: CalendarCheck, settings: Cog };
 const NAV = PAGES.map((p) => ({ ...p, icon: ICON[p.id] }));
 const MOBILE: Page[] = ['home', 'markets', 'recap', 'wealth'];
 
@@ -225,7 +226,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
     const a = it.act;
     if (!(a.t === 'do' && (a.what === 'lock' || a.what === 'signOut'))) update((d) => ({ ...d, settings: { ...d.settings, recentSpotlight: pushRecent(d.settings.recentSpotlight, it.id) } }));
     switch (a.t) {
-      case 'page': go(a.page); if (a.tab) sendIntent({ t: 'wealthTab', tab: a.tab }); break;
+      case 'page': go(a.page); if (a.tab) sendIntent(a.page === 'visualize' ? { t: 'viz', id: a.tab } : { t: 'wealthTab', tab: a.tab }); break;
       case 'account': if (a.synced) go('connections'); else { go('wealth'); sendIntent({ t: 'account', id: a.id }); } break;
       case 'loan': go('wealth'); sendIntent({ t: 'loan', id: a.id }); break;
       case 'holding': go('connections'); break;
@@ -238,7 +239,7 @@ export default function App({ session, initial, persist, onLock, onSignOut }: Ap
   const props: ViewProps = { data, update, go, openImport: (w = 'auto') => setImportOpen(w), askClaude: (q) => { setAskPreset(q); go('ask'); }, enterBalances: (ids) => setNeedBal(ids) };
   const views: Record<Page, JSX.Element> = {
     home: <Dashboard {...props} weeklyDue={weeklyDue} />, markets: <Markets {...props} />, recap: <Recap {...props} />, txns: <Transactions {...props} />, plan: <Plan {...props} />,
-    wealth: <Wealth {...props} />, connections: <Connections {...props} />, analyst: <Analyst {...props} />, risk: <Risk {...props} />, advice: <AdviceView {...props} />, ask: <AskClaude {...props} preset={askPreset} onPresetUsed={() => setAskPreset(null)} />,
+    wealth: <Wealth {...props} />, connections: <Connections {...props} />, analyst: <Analyst {...props} />, visualize: <Visualize {...props} />, risk: <Risk {...props} />, advice: <AdviceView {...props} />, ask: <AskClaude {...props} preset={askPreset} onPresetUsed={() => setAskPreset(null)} />,
     news: <News {...props} />, weekly: <Weekly {...props} />, settings: <SettingsView {...props} onReset={() => setData(null)} session={session} onSignOut={onSignOut} thisDevice={thisDev} />,
   };
 

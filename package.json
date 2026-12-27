@@ -54,7 +54,9 @@
     "fflate": "^0.8.3",
     "tesseract.js": "^7.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
-    "@tesseract.js-data/ind": "^1.0.0"
+    "@tesseract.js-data/ind": "^1.0.0",
+    "docx": "^9.21.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "vite": "^5.4.21",
@@ -68,6 +70,7 @@
     "@capacitor/android": "^7.0.0",
     "@capacitor/ios": "^7.0.0",
     "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "@types/three": "^0.188.0"
   }
 }

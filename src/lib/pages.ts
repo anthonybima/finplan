@@ -1,5 +1,5 @@
 /** The app's pages (sidebar, bottom bar, spotlight search) and the tabs of Portfolio. Icons are attached in App.tsx. */
-export type Page = 'home' | 'markets' | 'recap' | 'txns' | 'plan' | 'wealth' | 'connections' | 'analyst' | 'risk' | 'advice' | 'ask' | 'news' | 'weekly' | 'settings';
+export type Page = 'home' | 'markets' | 'recap' | 'txns' | 'plan' | 'wealth' | 'connections' | 'analyst' | 'visualize' | 'risk' | 'advice' | 'ask' | 'news' | 'weekly' | 'settings';
 
 export const PAGES: { id: Page; label: string; short?: string; words?: string }[] = [
   { id: 'home', label: 'Dashboard', words: 'beranda home overview' },
@@ -10,6 +10,7 @@ export const PAGES: { id: Page; label: string; short?: string; words?: string }[
   { id: 'wealth', label: 'Portfolio', words: 'akun rekening aset kekayaan accounts wealth net worth' },
   { id: 'connections', label: 'Connections', words: 'koneksi pluang stockbit bitget alpaca holdings' },
   { id: 'analyst', label: 'Analyst', words: 'analisis' },
+  { id: 'visualize', label: 'Visualize', words: 'grafik chart 3d model visualisasi diagram' },
   { id: 'risk', label: 'Risk', words: 'risiko stress test var health score' },
   { id: 'advice', label: 'Advice', words: 'saran tips' },
   { id: 'ask', label: 'Ask Claude', words: 'ai chat tanya' },

@@ -13,6 +13,7 @@ import { refOf } from './accountNo';
 import { usedCurrencies } from './fx';
 import { SOURCE_LABEL } from './holdings';
 import { isLoan, counterpartyOf, directionOf } from './loans';
+import { VIZ } from './vizData';
 
 export type Group = 'Recent' | 'Pages' | 'Actions' | 'Accounts' | 'Holdings' | 'Goals' | 'Transactions' | 'Markets';
 export const GROUP_ORDER: Group[] = ['Recent', 'Pages', 'Actions', 'Accounts', 'Holdings', 'Goals', 'Transactions', 'Markets'];
@@ -149,6 +150,8 @@ export function buildItems(d: AppData, o: { txns?: number; owner?: boolean; pass
   for (const [tab, t] of Object.entries(WEALTH_TABS)) if (tab !== 'rates' || fx) out.push({ id: `page:wealth:${tab}`, group: 'Pages', title: `Portfolio · ${t.label}`, keywords: t.words, act: { t: 'page', page: 'wealth', tab } });
 
   for (const a of ACTIONS) if ((!a.owner || o.owner) && (!a.passkey || o.passkey)) out.push({ id: `act:${a.what}`, group: 'Actions', title: a.label, keywords: a.words, act: { t: 'do', what: a.what } });
+
+  for (const v of VIZ) out.push({ id: `viz:${v.id}`, group: 'Actions', title: `Visualize: ${v.title}`, keywords: `chart grafik 3d ${v.group}`, act: { t: 'page', page: 'visualize', tab: v.id } });
 
   for (const a of d.accounts) {
     const ref = a.ref || refOf(a.accountNo), last4 = ref ? ref.replace(/^···/, '') : '';

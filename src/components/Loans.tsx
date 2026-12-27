@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, HandCoins, Plus, Trash2 } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronRight, FileText, HandCoins, Plus, Trash2 } from 'lucide-react';
 import type { ViewProps } from '../App';
 import type { Account, AppData } from '../lib/types';
 import { fmtDate, money, today } from '../lib/format';
@@ -10,6 +11,7 @@ import { useSelection } from '../lib/useSelection';
 import { exportActions, PickModal, SelBox, SelectionBar, SelScope, TableTools, type BarAction } from './SelectionBar';
 import { loansSpec } from '../lib/tableSpecs';
 import { assignPortfolio, portfolioList } from '../lib/portfolios';
+import { downloadLoanDoc, loanDocModel, loanSeq, type DocKind, type DocLang } from '../lib/loanDocs';
 
 /** An amount in the loan's own currency. */
 const amt = (a: Account, n: number) => (isFx(a) ? fmtFx(n, a.currency) : money(n));
@@ -30,6 +32,7 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
   const any = L.to.rows.length + L.from.rows.length + L.cards.rows.length > 0;
   const sel = useSelection(useMemo(() => [...L.to.rows, ...L.from.rows, ...L.cards.rows].map((r) => r.id), [L]));
   const [ask, setAsk] = useState(false);
+  const [doc, setDoc] = useState<DocRequest | null>(null);
   const build = (ids: Set<string> | null) => loansSpec(data, ids);
   const del = () => {
     if (!confirm(`Delete ${sel.count} loan${sel.count === 1 ? '' : 's'} (and their payment history)? This cannot be undone.`)) return;
@@ -62,7 +65,10 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
                   <td className="small hide-m" style={{ whiteSpace: 'nowrap' }}>{r.start ? fmtDate(r.start) : <span className="muted">—</span>}</td>
                   <td className="small" style={{ whiteSpace: 'nowrap' }}>{r.due ? <span className={st === 'overdue' ? 'neg' : st === 'soon' ? 'warn-text' : ''} style={st === 'overdue' || st === 'soon' ? { fontWeight: 600 } : undefined}>{fmtDate(r.due)}{dueLabel(r) && <div className="small">{dueLabel(r)}</div>}</span> : <span className="muted">—</span>}</td>
                   <td style={{ minWidth: 70 }}>{r.repaid != null ? <><Progress value={r.repaid} tone="none" /><div className="small muted">{Math.round(r.repaid * 100)}%</div></> : <span className="muted small">—</span>}</td>
-                  <td className="r" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" disabled={r.outstanding <= 0} onClick={(e) => { e.stopPropagation(); setPay(r.id); }}>Record payment</button></td>
+                  <td className="r" style={{ whiteSpace: 'nowrap' }}>
+                    <button className="btn sm" disabled={r.outstanding <= 0} onClick={(e) => { e.stopPropagation(); setPay(r.id); }}>Record payment</button>
+                    {!r.card && <> <DocMenu label="Perjanjian" aria={`Perjanjian ${r.counterparty}`} items={FORMATS.map(([kind, l]) => [l, () => setDoc({ kind, account: a, direction: r.direction })])} /></>}
+                  </td>
                 </tr>
                 {isOpen && <tr className="loan-detail"><td colSpan={9} style={{ background: 'var(--bg)' }}>
                   <div className="row between" style={{ alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
@@ -87,7 +93,7 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
 
   return (
     <Card title={<span className="row" style={{ gap: 6, alignItems: 'center' }}><HandCoins size={17} /> Loans</span>} className="mt"
-      action={<span className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><TableTools sel={sel} build={build} /><span className="small"><span className="muted">Lent</span> <b className="pos">{money(L.to.total, true)}</b> · <span className="muted">Borrowed</span> <b className="neg">{money(L.borrowed, true)}</b> · <span className="muted">Net</span> <b className={L.net < 0 ? 'neg' : 'pos'}>{L.net < 0 ? '−' : ''}{money(Math.abs(L.net), true)}</b></span></span>}>
+      action={<span className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><TableTools sel={sel} build={build} /><DocMenu label="Template kosong" items={(['to', 'from'] as const).flatMap((d) => FORMATS.map(([kind, l]): DocItem => [`Loan ${d === 'to' ? 'given' : 'taken'} · ${l}`, () => setDoc({ kind, account: null, direction: d })]))} /><span className="small"><span className="muted">Lent</span> <b className="pos">{money(L.to.total, true)}</b> · <span className="muted">Borrowed</span> <b className="neg">{money(L.borrowed, true)}</b> · <span className="muted">Net</span> <b className={L.net < 0 ? 'neg' : 'pos'}>{L.net < 0 ? '−' : ''}{money(Math.abs(L.net), true)}</b></span></span>}>
       <SelScope sel={sel}>
       <SelectionBar sel={sel} noun="Loans" actions={actions} />
       <div className="small muted" style={{ marginTop: -6 }}>Money you lent (piutang) counts as an asset, money you borrowed (utang) as a debt. Net = lent − borrowed{L.cards.rows.length ? ' (credit cards included)' : ''}. Record each repayment and the outstanding balance follows.</div>
@@ -96,6 +102,7 @@ export function LoansCard({ data, update, focusId, onEdit, onNew }: { data: AppD
       {L.cards.rows.length > 0 && section({ title: 'Cards & paylater', hint: 'Credit cards and pay-later lines', rows: L.cards.rows, total: L.cards.total, tone: 'neg' })}
       {!any && <div className="empty mt">Record money you lent to someone (piutang) or borrowed (utang). Existing debts from Portfolio show up here too.</div>}
       </SelScope>
+      {doc && <LoanDocModal req={doc} data={data} update={update} onClose={() => setDoc(null)} />}
       {ask && <PickModal title="Move to portfolio" label="Portfolio" options={portfolioList(data.settings).map((p) => [p.id, p.name])} confirm="Move" onClose={() => setAsk(false)} onApply={(pid) => { const ids = new Set(sel.selected); update((d) => ({ ...d, accounts: assignPortfolio(d.accounts, ids, pid) })); toast(`Moved ${ids.size} loan${ids.size === 1 ? '' : 's'}`); sel.clear(); }} />}
       {payRow && <PaymentModal row={payRow} data={data} update={update} onClose={() => setPay(null)} />}
     </Card>
@@ -135,6 +142,86 @@ function PaymentModal({ row, data, update, onClose }: { row: LoanRow; data: AppD
         </div>}
       </div>
       <div className="row between mt"><span /><div className="row"><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save payment</button></div></div>
+    </Modal>
+  );
+}
+
+const FORMATS: [DocKind, string][] = [['docx', 'Word (.docx)'], ['pdf', 'PDF'], ['xlsx', 'Excel']];
+type DocItem = [string, () => void];
+type DocRequest = { kind: DocKind; account: Account | null; direction: Direction };
+
+/** A small drop-down. Drawn on the page body so the scrolling table does not clip it; its clicks never reach the row. */
+function DocMenu({ label, aria, items }: { label: string; aria?: string; items: DocItem[] }) {
+  const [at, setAt] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const open = (el: HTMLElement) => {
+    const b = el.getBoundingClientRect(), up = b.bottom + 44 * items.length + 24 > window.innerHeight && b.top > window.innerHeight / 2;
+    setAt({ right: Math.max(8, Math.min(window.innerWidth - b.right, window.innerWidth - 240)), ...(up ? { bottom: window.innerHeight - b.top + 6 } : { top: b.bottom + 6 }) });
+  };
+  const overlay: ReactNode = at && (
+    <span onClick={stop} onPointerDown={stop} onKeyDown={(e) => { if (e.key === 'Escape') setAt(null); }}>
+      <div className="menu-backdrop" onClick={() => setAt(null)} />
+      <div className="menu" role="menu" style={{ position: 'fixed', top: at.top ?? 'auto', bottom: at.bottom, right: at.right, maxHeight: '70vh', overflowY: 'auto' }}>
+        {items.map(([l, run]) => <button key={l} role="menuitem" onClick={() => { setAt(null); run(); }}><FileText size={15} /> {l}</button>)}
+      </div>
+    </span>
+  );
+  return (
+    <span onClick={stop} onPointerDown={stop}>
+      <button className="btn sm" aria-label={aria} aria-haspopup="menu" aria-expanded={!!at} onClick={(e) => (at ? setAt(null) : open(e.currentTarget))}>{label} <ChevronDown size={13} /></button>
+      {overlay && createPortal(overlay, document.body)}
+    </span>
+  );
+}
+
+/** Check or fill in the details before a loan agreement is made. */
+function LoanDocModal({ req, data, update, onClose }: { req: DocRequest; data: AppData; update: ViewProps['update']; onClose: () => void }) {
+  const { account, direction, kind } = req;
+  const [f, setF] = useState(() => {
+    const m = loanDocModel(account, data.settings, { direction });
+    return {
+      lang: 'id' as DocLang, place: m.place, date: m.date ?? '',
+      lenderName: m.lender.name ?? '', lenderAddress: m.lender.address ?? '', borrowerName: m.borrower.name ?? '', borrowerAddress: m.borrower.address ?? '',
+      interest: m.rate == null ? '' : String(m.rate), installments: m.installments == null ? '' : String(m.installments), penalty: '', collateral: '',
+    };
+  });
+  const [busy, setBusy] = useState(false);
+  const input = (key: keyof typeof f, label: string, o: { type?: string; full?: boolean; placeholder?: string; mode?: 'decimal' | 'numeric' } = {}) => (
+    <Field label={label} full={o.full}><input className="input" aria-label={label} type={o.type} inputMode={o.mode} placeholder={o.placeholder} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></Field>
+  );
+  const num = (s: string) => (s.trim() && isFinite(Number(s.replace(',', '.'))) ? Number(s.replace(',', '.')) : undefined);
+  const make = async () => {
+    setBusy(true);
+    try {
+      const m = loanDocModel(account, data.settings, {
+        lang: f.lang, direction, seq: account ? loanSeq(data, account.id) : undefined, place: f.place, date: f.date,
+        lender: { name: f.lenderName, address: f.lenderAddress }, borrower: { name: f.borrowerName, address: f.borrowerAddress },
+        interest: num(f.interest), installments: num(f.installments), penalty: f.penalty, collateral: f.collateral,
+      });
+      const name = await downloadLoanDoc(m, kind);
+      // remember the place and your own address for next time (never an identity number)
+      const address = (direction === 'to' ? f.lenderAddress : f.borrowerAddress).trim();
+      update((d) => ({ ...d, settings: { ...d.settings, loanDoc: { place: f.place.trim() || d.settings.loanDoc?.place, address: address || d.settings.loanDoc?.address } } }));
+      toast(`Saved ${name}`); onClose();
+    } catch (e) { console.error(e); toast('Could not make the file'); setBusy(false); }
+  };
+  return (
+    <Modal title={`Perjanjian · ${account ? (account.loan?.counterparty || account.name) : `blank, loan ${direction === 'to' ? 'given' : 'taken'}`}`} onClose={onClose}>
+      <div className="form">
+        <Field label="Language"><select className="input" aria-label="Language" value={f.lang} onChange={(e) => setF({ ...f, lang: e.target.value as DocLang })}><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></Field>
+        {input('date', 'Date', { type: 'date' })}
+        {input('place', 'Place', { full: true, placeholder: 'e.g. Surabaya' })}
+        {input('lenderName', `Pihak Pertama (lender${direction === 'to' ? ', you' : ''})`)}
+        {input('lenderAddress', 'Lender address')}
+        {input('borrowerName', `Pihak Kedua (borrower${direction === 'from' ? ', you' : ''})`)}
+        {input('borrowerAddress', 'Borrower address')}
+        {input('interest', 'Interest % per year', { mode: 'decimal', placeholder: '0 = no interest' })}
+        {input('installments', 'Instalments', { mode: 'numeric', placeholder: '1 = one payment' })}
+        {input('penalty', 'Late penalty % per day', { mode: 'decimal', placeholder: 'blank line' })}
+        {input('collateral', 'Jaminan (collateral)', { placeholder: 'optional' })}
+      </div>
+      <div className="small muted mt-s">NIK stays a blank line to write by hand. Template only: have a notary or legal expert check it before signing.</div>
+      <div className="row between mt"><span /><div className="row" style={{ gap: 8 }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={make}>{busy ? 'Making…' : `Download ${FORMATS.find(([k]) => k === kind)![1]}`}</button></div></div>
     </Modal>
   );
 }

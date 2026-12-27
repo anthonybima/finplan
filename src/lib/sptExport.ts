@@ -1,7 +1,8 @@
 /** Excel and PDF files of the SPT Tahunan draft (lib/spt.ts). The libraries are loaded only when a file is made. */
-import { addAoaSheet, loadPdfLibs, saveFile } from './tableExport';
+import { addAoaSheet, loadPdfLibs, pdfText, saveFile } from './tableExport';
 import { money, today } from './format';
 import { DISCLAIMER, PTKP_STATUS, WATERMARK, sptFileName, type SptResult } from './spt';
+import { ptkpLabel } from './sptTax';
 
 type Cell = string | number;
 /** One lampiran: shared by the Excel and PDF files. `widths` in mm for A4 portrait (sum ≤ 190); `nums` = money columns. */
@@ -38,11 +39,24 @@ export function sptTables(r: SptResult): Table[] {
     total: ['', 'Jumlah', r.penghasilan.total || ''], widths: [10, 120, 60], nums: [2],
   };
   const E: Table = {
-    sheet: 'L-1 E Bukti Potong', title: `L-1 E — Bukti Pemotongan / Pemungutan PPh, ${y} (isi dari bukti potong)`,
-    head: ['No', 'Nama pemotong / pemungut', 'NPWP pemotong', 'Nomor bukti potong', 'Tanggal', 'Jenis penghasilan', 'PPh dipotong (Rp)'],
-    body: blanks(BLANK, 7), total: ['', 'Jumlah', '', '', '', '', ''], widths: [10, 48, 32, 34, 20, 26, 20], nums: [6],
+    sheet: 'L-1 E Bukti Potong', title: `L-1 E — Bukti Pemotongan / Pemungutan PPh, ${y}`,
+    head: ['No', 'Nama pemotong / pemungut', 'Nomor bukti potong', 'Tanggal', 'Jenis penghasilan', 'Sifat', 'Bruto (Rp)', 'PPh dipotong (Rp)'],
+    body: r.bukti.length ? r.bukti.map((b, i) => [i + 1, b.pemotong, b.nomor || '', b.tanggal || '', b.jenis || '', b.final ? 'Final' : 'Kredit pajak', nz(b.bruto || 0), b.pph]) : blanks(BLANK, 8),
+    total: ['', 'Jumlah', '', '', '', '', '', nz(r.bukti.reduce((t, b) => t + (b.pph || 0), 0))], widths: [8, 42, 32, 20, 28, 20, 20, 20], nums: [6, 7],
   };
-  return [A, B, C, D, E];
+  const F: Table = {
+    sheet: 'L-2 PPh Final', title: `L-2 — Penghasilan yang Dikenakan PPh Final, ${y} (ESTIMASI)`,
+    head: ['No', 'Jenis penghasilan', 'Sumber', 'Dasar pengenaan (Rp, estimasi)', 'Tarif', 'PPh final (Rp, estimasi)'],
+    body: r.final.map((f, i) => [i + 1, f.jenis, f.sumber, f.dasar, `${f.tarif * 100}%`, f.pph]),
+    total: ['', 'Jumlah', '', r.final.reduce((t, f) => t + f.dasar, 0), '', r.final.reduce((t, f) => t + f.pph, 0)], widths: [8, 44, 64, 32, 12, 30], nums: [3, 5],
+  };
+  const G: Table = {
+    sheet: 'Ringkasan Keluarga', title: `Ringkasan per pemilik, ${y} (bukan satu SPT)`,
+    head: ['Pemilik', 'PTKP', 'Harta (Rp)', 'Utang (Rp)', 'Harta bersih (Rp)', 'Penghasilan neto (Rp)', 'PPh terutang (Rp)', 'PPh final estimasi (Rp)'],
+    body: r.family.map((m) => [m.owner, m.status, m.harta, m.utang, m.hartaBersih, m.neto, m.terutang, m.pphFinal]),
+    widths: [34, 14, 26, 24, 26, 24, 20, 22], nums: [2, 3, 4, 5, 6, 7],
+  };
+  return [A, B, C, D, E, ...(r.final.length ? [F] : []), ...(r.family.length ? [G] : [])];
 }
 
 /** Identity and summary lines of the "Induk" sheet / the PDF header block. */
@@ -51,10 +65,18 @@ export function sptInduk(r: SptResult): [string, Cell][] {
   return [
     ['Tahun pajak', String(r.year)], ['Pemilik akun', r.owner === 'all' ? 'Semua pemilik' : r.owner],
     ['Nama wajib pajak', t.name || ''], ['NIK', t.nik || ''], ['NPWP', t.npwp || ''], ['Alamat', t.address || ''],
-    ['Status PTKP', t.status ? PTKP_STATUS[t.status] : ''], ['Jumlah tanggungan', String(r.tanggungan.length)],
+    ['Status PTKP', r.tax ? `${ptkpLabel(r.tax.status, r.tax.dependents)} — ${PTKP_STATUS[r.tax.status]}` : ''], ['Jumlah tanggungan', String(r.tax ? r.tax.dependents : r.tanggungan.length)],
   ];
 }
-const summary = (r: SptResult): [string, number][] => [['Jumlah harta', r.totals.harta], ['Jumlah utang', r.totals.utang], ['Harta bersih (harta - utang)', r.totals.hartaBersih], ['Penghasilan neto dari pekerjaan', r.totals.penghasilan]];
+/** Induk figures: the tax calculation (one taxpayer only) and the balance sheet. */
+export function summary(r: SptResult): [string, number][] {
+  const t = r.tax;
+  return [
+    ...(t ? [['Penghasilan neto setahun', t.neto], ['PTKP', t.ptkp], ['Penghasilan kena pajak (dibulatkan ke ribuan)', t.pkp], ['PPh terutang (Pasal 17)', t.terutang],
+      ['Kredit pajak (bukti potong)', t.kredit], [t.kurangLebih < 0 ? 'PPh lebih bayar' : 'PPh kurang bayar', Math.abs(t.kurangLebih)]] as [string, number][] : [['Penghasilan neto dari pekerjaan', r.totals.penghasilan] as [string, number]]),
+    ['Jumlah harta (nilai per 31 Des)', r.totals.harta], ['Jumlah nilai perolehan yang tercatat', r.totals.perolehan], ['Jumlah utang', r.totals.utang], ['Harta bersih (harta - utang)', r.totals.hartaBersih],
+  ];
+}
 const stamp = () => `Dibuat ${today()} oleh FinPlan`;
 
 /* ---------------------------------------------------------------- Excel */
@@ -68,7 +90,7 @@ export async function sptWorkbook(r: SptResult): Promise<Uint8Array> {
   add('Induk', [
     [DISCLAIMER], [`SPT TAHUNAN PPh ORANG PRIBADI — TAHUN PAJAK ${r.year}`], [stamp()], [],
     ['IDENTITAS'], ...sptInduk(r), [],
-    ['RINGKASAN (per 31 Desember)'], ...summary(r), [],
+    ['RINGKASAN (perkiraan)'], ...summary(r), [],
     ['Catatan'], ...[...r.warnings, 'Kode harta selain 102/403/502 dan utang 101 perlu dicek di dropdown Coretax.'].map((w) => [w]),
   ], [34, 60]);
   for (const t of sptTables(r)) {
@@ -86,8 +108,8 @@ export async function sptWorkbook(r: SptResult): Promise<Uint8Array> {
 
 /* ---------------------------------------------------------------- PDF */
 
-const rp = (v: Cell) => (typeof v === 'number' ? money(v).replace(/\u00a0/g, ' ') : String(v));
-const plain = (row: Cell[], nums: number[]) => row.map((v, i) => (nums.includes(i) ? rp(v) : String(v)));
+const rp = (v: Cell) => pdfText(typeof v === 'number' ? money(v) : String(v));
+const plain = (row: Cell[], nums: number[]) => row.map((v, i) => (nums.includes(i) ? rp(v) : pdfText(String(v))));
 
 export async function sptPdf(r: SptResult): Promise<Uint8Array> {
   const { jsPDF, autoTable } = await loadPdfLibs();
@@ -97,9 +119,9 @@ export async function sptPdf(r: SptResult): Promise<Uint8Array> {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(`SPT TAHUNAN PPh ORANG PRIBADI — TAHUN PAJAK ${r.year}`, M, y);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(180, 40, 40); doc.text(DISCLAIMER, M, (y += 5)); doc.setTextColor(0);
   y += 3;
-  autoTable(doc, { startY: y, body: sptInduk(r).map(([k, v]) => [k, String(v)]), theme: 'plain', styles: { fontSize: 8, cellPadding: 0.6 }, columnStyles: { 0: { cellWidth: 38, fontStyle: 'bold' } }, margin: { left: M, right: M } });
+  autoTable(doc, { startY: y, body: sptInduk(r).map(([k, v]) => [k, pdfText(String(v))]), theme: 'plain', styles: { fontSize: 8, cellPadding: 0.6 }, columnStyles: { 0: { cellWidth: 38, fontStyle: 'bold' } }, margin: { left: M, right: M } });
   const sums = summary(r);
-  autoTable(doc, { startY: (doc as any).lastAutoTable.finalY + 2, body: sums.map(([k, v]) => [k, rp(v)]), theme: 'plain', styles: { fontSize: 8, cellPadding: 0.6 }, columnStyles: { 0: { cellWidth: 60, fontStyle: 'bold' }, 1: { halign: 'right', cellWidth: 40 } }, margin: { left: M, right: M } });
+  autoTable(doc, { startY: (doc as any).lastAutoTable.finalY + 2, body: sums.map(([k, v]) => [k, rp(v)]), theme: 'plain', tableWidth: 'wrap', styles: { fontSize: 8, cellPadding: 0.6 }, columnStyles: { 0: { cellWidth: 60, fontStyle: 'bold' }, 1: { halign: 'right', cellWidth: 40 } }, margin: { left: M, right: M } });
   for (const t of sptTables(r)) {
     const startY = (doc as any).lastAutoTable.finalY + 6;
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);

@@ -145,10 +145,31 @@ export interface MonthlyReminder {
   notifiedMonth?: string;    // "YYYY-MM" a device notification was already shown
 }
 
+/** K/I = kawin, penghasilan istri digabung; HB = hidup berpisah; PH = pisah harta; MT = memilih terpisah (lib/sptTax.ts). */
+export type PtkpStatus = 'TK' | 'K' | 'KI' | 'HB' | 'PH' | 'MT';
+/** A withholding slip (L-1 E). `final` slips are not a tax credit. */
+export interface SptBukti { pemotong: string; nomor?: string; tanggal?: string; jenis?: string; bruto?: number; pph: number; final?: boolean }
+/** What you type for one tax year's SPT (settings.sptInputs): key "2025" (main taxpayer) or "2025|Name". */
+export interface SptInput {
+  status?: PtkpStatus;
+  dependents?: number; // tanggungan at the start of the year
+  bruto?: number; neto?: number; // penghasilan from pekerjaan
+  netoLain?: number;   // other non-final domestic net income
+  bukti?: SptBukti[];
+  cost?: Record<string, { nilai: number; tahun?: string }>; // account id → nilai perolehan (stored under the year key, not per owner)
+  carry?: Record<string, 'keep' | 'disposed'>; // last year's row (SptPrevRow.key) that has no FinPlan account
+}
+/** One harta / utang row read from last year's SPT (lib/sptPrev.ts). `nilai` = value at year end (utang: saldo); 0 = not shown. */
+export interface SptPrevRow { key: string; kode: string; nama: string; tahun: string; perolehan: number; nilai: number }
+export interface SptPrev {
+  year: number; status?: PtkpStatus; dependents?: number; neto?: number; pph?: number;
+  harta: SptPrevRow[]; utang: SptPrevRow[]; tanggungan: { nama: string; hubungan: string }[]; // no NIK / NPWP is kept
+}
+
 /** Taxpayer identity and dependents for the SPT Tahunan draft (lib/spt.ts). Personal identifiers: never sent to Claude (lib/aiContext.ts). */
 export interface Taxpayer {
   name?: string; nik?: string; npwp?: string; address?: string;
-  status?: 'TK' | 'K' | 'HB' | 'PH' | 'MT'; // PTKP status
+  status?: PtkpStatus;
   dependents?: { name: string; nik?: string; relation: string; job?: string }[];
 }
 
@@ -179,7 +200,9 @@ export interface Settings {
   monthlyUpdate?: MonthlyReminder;
   devicesNeedApproval?: boolean; // new devices wait until an allowed device approves them
   taxpayer?: Taxpayer;
-  sptYearEnd?: Record<string, Record<string, number>>; // tax year → account id → rupiah value on 31 Dec (accounts keep no history, so you type it)
+  sptYearEnd?: Record<string, Record<string, number>>; // tax year → account id → rupiah value on 31 Dec; a value typed here wins over Account.history
+  sptInputs?: Record<string, SptInput>;
+  sptPrev?: Record<string, SptPrev>; // last year's SPT as imported, same keys
   recentSpotlight?: string[];    // ids of the last things picked in the ⌘K search (lib/spotlight.ts)
   keepDemo?: boolean;            // user chose to keep the sample data (hides the 'remove sample data' banner)
 }
