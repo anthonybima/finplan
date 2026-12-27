@@ -3,24 +3,18 @@
  *   buy  Δ>0 at rate r:  avg = (avg × units + Δ × r) / (units + Δ)
  *   sell Δ<0:            avg unchanged, units reduce
  *   units reach 0:       reset (the next buy starts a new average)
+ * An account with transactions (`fxLots`) takes its average from them instead (lib/fxLots.ts).
  * Pure. history.ts applies `withFxCost` to every account on every data update.
  */
 import type { Account, AppData, BalancePoint, Settings } from './types';
 import { idrValue, isFx, rateInfo, rateOf, fxGain, liveIdr } from './fx';
-
-const r4 = (x: number | undefined) => (x == null ? undefined : Math.round(x * 1e4) / 1e4);
-
-export function stepAvg(avg: number | undefined, units: number, delta: number, rate: number): number | undefined {
-  if (units + delta <= 1e-9) return undefined;
-  if (delta <= 0) return avg;
-  return !(units > 0) || !avg ? rate : (avg * units + delta * rate) / (units + delta);
-}
+import { applyLots, r4, stepAvg } from './fxLots';
 
 /** `points` = foreign units held and the rate on that day, oldest first. */
 export function movingAvgRate(points: { fx: number; rate: number }[]): number | undefined {
   let units = 0, avg: number | undefined;
   for (const p of points) { avg = stepAvg(avg, units, p.fx - units, p.rate); units = Math.max(0, p.fx); }
-  return r4(avg);
+  return avg && r4(avg);
 }
 
 /** Rate of a history point: the live rate recorded then; older points: rupiah value ÷ units (they were valued live). */
@@ -38,19 +32,22 @@ export function seedAvgRate(a: Account, live?: number): number | undefined {
 /** Account `a` (was `o`) with its average rate maintained and `balance` = its rupiah value. Same object when nothing changes. */
 export function withFxCost(o: Account | undefined, a: Account, s: Settings): Account {
   if (!isFx(a)) {
-    if (a.avgRate == null && a.avgRateAuto == null && a.valuation == null) return a;
-    const { avgRate, avgRateAuto, valuation, ...rest } = a; return rest;
+    if (a.avgRate == null && a.avgRateAuto == null && a.valuation == null && !a.fxLots) return a;
+    const { avgRate, avgRateAuto, valuation, fxLots, ...rest } = a; return rest;
   }
-  const x: Account = { ...a };
+  let x: Account = { ...a };
   if (a.synced && o && a.avgRate == null && a.avgRateAuto == null) Object.assign(x, { avgRate: o.avgRate, avgRateAuto: o.avgRateAuto, valuation: a.valuation ?? o.valuation }); // a re-sync rebuilds the account
   const newCcy = !!o && (o.currency || 'IDR') !== a.currency;
   if (newCcy && x.avgRate === o!.avgRate) { x.avgRate = undefined; x.avgRateAuto = undefined; } // the old average was in another currency
-  if (x.avgRateAuto !== false && !x.needsBalance && x.fxBalance != null) {
+  if (newCcy && x.fxLots === o!.fxLots) delete x.fxLots;
+  if (x.fxLots?.length) x = applyLots(x); // balance changes never move an average that comes from transactions
+  else if (x.avgRateAuto !== false && !x.needsBalance && x.fxBalance != null) {
     const units = x.fxBalance, live = knownRate(x, s);
     if (units <= 0) x.avgRate = undefined;
     else if (o && !newCcy && !o.needsBalance && o.fxBalance != null && units !== o.fxBalance && a.history?.[a.history.length - 1]?.fx !== units) { // (a history already ending at `units` came from elsewhere with its average)
       const before = x.avgRate ?? seedAvgRate(o, live);
-      x.avgRate = r4(live ? stepAvg(before, o.fxBalance, units - o.fxBalance, live) : before);
+      const next = live ? stepAvg(before, o.fxBalance, units - o.fxBalance, live) : before;
+      x.avgRate = next && r4(next);
     } else x.avgRate ??= newCcy ? live : seedAvgRate(x, live);
   }
   if (!x.needsBalance) x.balance = idrValue(x, s);

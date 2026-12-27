@@ -10,7 +10,7 @@ import { CATALOG } from './marketCatalog';
 import { money } from './format';
 import { groupOf } from './institutions';
 import { refOf } from './accountNo';
-import { usedCurrencies } from './fx';
+import { isFx, usedCurrencies } from './fx';
 import { SOURCE_LABEL } from './holdings';
 import { isLoan, counterpartyOf, directionOf } from './loans';
 import { VIZ } from './vizData';
@@ -163,6 +163,8 @@ export function buildItems(d: AppData, o: { txns?: number; owner?: boolean; pass
       keywords: [last4, loan, a.loan?.note, a.group].filter(Boolean).join(' '),
       act: isLoan(a) && a.loan && !a.synced ? { t: 'loan', id: a.id } : { t: 'account', id: a.id, synced: !!a.synced },
     });
+    // its modal holds the Transactions (valas) section with "Add buy"
+    if (isFx(a) && !a.synced && !isLoan(a)) out.push({ id: `fxbuy:${a.id}`, group: 'Actions', title: `Add FX buy: ${acctName.get(a.id)}`, keywords: `valas dca beli kurs transaction ${a.currency}`, act: { t: 'account', id: a.id } });
   }
   for (const h of d.holdings) out.push({ id: `hold:${h.id}`, group: 'Holdings', title: `${h.symbol} · ${h.name}`, sub: `${SOURCE_LABEL[h.source] || h.source} · ${h.assetClass}`, keywords: h.tv, act: { t: 'holding', source: h.source } });
   for (const g of d.goals) out.push({ id: `goal:${g.id}`, group: 'Goals', title: g.name, sub: `${money(g.current, true)} of ${money(g.target, true)} by ${g.targetDate}`, act: { t: 'goal', id: g.id } });

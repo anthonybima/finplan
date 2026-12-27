@@ -15,6 +15,7 @@ export interface ExportSpec {
   /** per column key: a number, text, or 'sum' (SUM formula in Excel). The first column says "Total" unless it has its own entry. */
   totals?: Record<string, number | string>;
   filename: string; // without extension
+  more?: ExportSpec[]; // further Excel sheets (the PDF holds the first table only)
 }
 export type FileKind = 'xlsx' | 'pdf';
 export const MIME: Record<FileKind, string> = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf' };
@@ -70,12 +71,12 @@ export const saveFile = (name: string, data: Uint8Array, kind: FileKind) => down
 
 const cellText = (c: Column, v: Cell) => (v == null ? '' : c.type === 'date' && isIso(v) ? fmtDate(v) : c.type === 'percent' && typeof v === 'number' ? `${(v * 100).toFixed(1)}%` : typeof v === 'number' ? (c.type === 'money' ? (c.currency && c.currency !== 'IDR' ? fmtFx(v, c.currency) : money(v)) : v.toLocaleString('id-ID', { maximumFractionDigits: 4 })) : String(v));
 
-/** Title, subtitle, a bold frozen header row with filter, the rows with proper number formats, and a SUM totals row. */
-export async function specToXlsx(spec: ExportSpec): Promise<Uint8Array> {
-  const [XLSX, { unzipSync, zipSync, strFromU8, strToU8 }] = await Promise.all([import('xlsx'), import('fflate')]);
-  const { columns: cols, rows } = spec, HEAD = 3; // 0-based row of the header
+const HEAD = 3; // 0-based row of the header
+
+/** One sheet of a workbook; returns the 1-based numbers of its bold rows. */
+function addSpecSheet(XLSX: typeof import('xlsx'), wb: import('xlsx').WorkBook, spec: ExportSpec): number[] {
+  const { columns: cols, rows } = spec;
   const aoa: Cell[][] = [[spec.title], [spec.subtitle ? `${spec.subtitle} · Generated ${today()} by FinPlan` : `Generated ${today()} by FinPlan`], [], cols.map((c) => c.label)];
-  const wb = XLSX.utils.book_new();
   const ws = addAoaSheet(XLSX, wb, spec.title, aoa, cols.map((c) => c.width ?? Math.max(10, Math.min(40, c.label.length + 2, ...(rows.length ? [Math.max(...rows.slice(0, 200).map((r) => String(r[c.key] ?? '').length))] : [0])) + (c.type === 'text' ? 2 : 4))));
   // data cells typed one by one: real numbers and real dates, never text
   const put = (r: number, ci: number, v: Cell, c: Column, f?: string) => {
@@ -92,23 +93,35 @@ export async function specToXlsx(spec: ExportSpec): Promise<Uint8Array> {
   const endRow = tot ? totRow : HEAD + rows.length;
   ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(endRow, HEAD), c: Math.max(cols.length - 1, 0) } });
   if (rows.length) ws['!autofilter'] = { ref: `A${HEAD + 1}:${col(cols.length - 1)}${last}` };
+  return [1, HEAD + 1, ...(tot ? [totRow + 1] : [])];
+}
+
+/** Title, subtitle, a bold frozen header row with filter, the rows with proper number formats, and a SUM totals row. */
+export async function specToXlsx(spec: ExportSpec): Promise<Uint8Array> {
+  const [XLSX, { unzipSync, zipSync, strFromU8, strToU8 }] = await Promise.all([import('xlsx'), import('fflate')]);
+  const wb = XLSX.utils.book_new();
+  const bold = [spec, ...(spec.more || [])].map((x) => addSpecSheet(XLSX, wb, x));
   const raw = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as Uint8Array;
 
   // SheetJS (community) writes neither bold nor frozen panes: patch the two xml parts
   const z = unzipSync(new Uint8Array(raw));
-  const sheetKey = Object.keys(z).find((k) => /^xl\/worksheets\/sheet1\.xml$/.test(k))!;
-  let styles = strFromU8(z['xl/styles.xml']), sheet = strFromU8(z[sheetKey]);
+  let styles = strFromU8(z['xl/styles.xml']);
   styles = styles.replace(/<fonts count="(\d+)"([^>]*)>([\s\S]*?)<\/fonts>/, (_m, n, attr, body) => `<fonts count="${+n + 1}"${attr}>${body}<font><b/><sz val="12"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font></fonts>`);
   const boldFont = Number(styles.match(/<fonts count="(\d+)"/)![1]) - 1;
   const xfBlock = styles.match(/<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/)!;
   const xfs = xfBlock[2].match(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g) || [];
   const extra: string[] = [], map = new Map<number, number>();
   const boldOf = (s: number) => { if (!map.has(s)) { map.set(s, xfs.length + extra.length); extra.push((xfs[s] || xfs[0] || "<xf />").replace(/fontId="\d+"/, `fontId="${boldFont}"`).replace(/<xf /, '<xf applyFont="1" ')); } return map.get(s)!; };
-  const boldRows = new Set([1, 4, ...(tot ? [totRow + 1] : [])]);
-  sheet = sheet.replace(/<c r="([A-Z]+)(\d+)"( s="(\d+)")?/g, (m, c, r, _s, s) => (boldRows.has(+r) ? `<c r="${c}${r}" s="${boldOf(s ? +s : 0)}"` : m));
+  bold.forEach((rowsOf, i) => {
+    const sheetKey = `xl/worksheets/sheet${i + 1}.xml`, boldRows = new Set(rowsOf);
+    let sheet = strFromU8(z[sheetKey]);
+    sheet = sheet.replace(/<c r="([A-Z]+)(\d+)"( s="(\d+)")?/g, (m, c, r, _s, s) => (boldRows.has(+r) ? `<c r="${c}${r}" s="${boldOf(s ? +s : 0)}"` : m));
+    sheet = sheet.replace(/<sheetViews>[\s\S]*?<\/sheetViews>|<sheetViews\/>/, `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${HEAD + 1}" topLeftCell="A${HEAD + 2}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${HEAD + 2}" sqref="A${HEAD + 2}"/></sheetView></sheetViews>`);
+    z[sheetKey] = strToU8(sheet);
+  });
+  // the cell styles are complete only after every sheet was patched
   styles = styles.replace(xfBlock[0], `<cellXfs count="${xfs.length + extra.length}">${xfBlock[2]}${extra.join('')}</cellXfs>`);
-  sheet = sheet.replace(/<sheetViews>[\s\S]*?<\/sheetViews>|<sheetViews\/>/, `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${HEAD + 1}" topLeftCell="A${HEAD + 2}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${HEAD + 2}" sqref="A${HEAD + 2}"/></sheetView></sheetViews>`);
-  z['xl/styles.xml'] = strToU8(styles); z[sheetKey] = strToU8(sheet);
+  z['xl/styles.xml'] = strToU8(styles);
   return zipSync(z);
 }
 

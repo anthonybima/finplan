@@ -3,7 +3,7 @@
  * `ids` = the selected rows (null / empty = every row given). Rupiah amounts, plus the original currency where a table shows one.
  * Exports carry full account and policy numbers (the user's own files); screens and Ask Claude keep the masked ref.
  */
-import type { AppData, Goal, Holding, Txn } from './types';
+import type { Account, AppData, Goal, Holding, Txn } from './types';
 import type { ExportSpec, Column } from './tableExport';
 import { today } from './format';
 import { groupOf } from './institutions';
@@ -12,6 +12,7 @@ import { ASSUMPTIONS } from './risk';
 import { SOURCE_LABEL, costIDR, valueIDR } from './holdings';
 import { isFx, rateInfo, rateOf, fxGain, usedCurrencies, exposure, ccyInfo } from './fx';
 import { fxSummary } from './fxCost';
+import { byDate, FX_SHEET, LOT_LABEL } from './fxLots';
 import { loansOf } from './loans';
 import { FREQ, perYear, typeLabel, type Policy } from './insurance';
 import { MAIN, ownerOf, portfolioList, portfolioOf } from './portfolios';
@@ -29,10 +30,20 @@ const M = (key: string, label: string, currency?: string): Column => ({ key, lab
 const file = (name: string, suffix = '') => `finplan-${name}${suffix ? '-' + suffix.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : ''}-${today()}`;
 export const pfNameOf = (d: AppData, id: string) => (id === 'all' ? 'All portfolios' : portfolioList(d.settings).find((p) => p.id === id)?.name || 'Personal');
 
+/** Second sheet of the accounts Excel: every foreign-currency transaction. */
+function fxLotsSpec(list: Account[]): ExportSpec {
+  return {
+    title: FX_SHEET, filename: '',
+    columns: [T('account', 'Account', 28), T('currency', 'Currency'), { key: 'date', label: 'Date', type: 'date' }, T('type', 'Type', 18), { key: 'amount', label: 'Amount (original currency)', type: 'number' }, { key: 'rate', label: 'Rate (Rp)', type: 'number' }, M('idr', 'Rupiah'), T('note', 'Note', 30)],
+    rows: list.flatMap((a) => byDate(a.fxLots || []).map((l) => ({ account: a.name, currency: a.currency, date: l.date, type: LOT_LABEL[l.type], amount: l.amount, rate: l.rate, idr: Math.round(l.amount * l.rate), note: l.note }))),
+  };
+}
+
 /** Portfolio → accounts (Table view): one row per account, debts negative. */
 export function accountsSpec(d: AppData, ids: Ids, pf = 'all', all = d.accounts): ExportSpec {
-  const list = pick(all, ids), pfs = portfolioList(d.settings);
+  const list = pick(all, ids), pfs = portfolioList(d.settings), lots = fxLotsSpec(list);
   return {
+    ...(lots.rows.length ? { more: [lots] } : {}),
     title: 'Accounts', subtitle: `${pfNameOf(d, pf)} · ${sub(ids, list.length, String(all.length))}`, filename: file('accounts', pfNameOf(d, pf)),
     columns: [T('name', 'Account', 28), T('group', 'Bank / app'), T('kind', 'Type'), T('owner', 'Owner'), T('portfolio', 'Portfolio'), T('ref', 'Account no.'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('balance', 'Balance (Rp)'), { key: 'avgRate', label: 'Avg rate', type: 'number' }, { key: 'liveRate', label: 'Live rate', type: 'number' }, M('fxGain', 'FX gain (Rp)'), { key: 'rate', label: 'Interest', type: 'percent' }, { key: 'opened', label: 'Since' }, { key: 'maturity', label: 'Maturity', type: 'date' }, { key: 'dlast', label: 'Δ last update', type: 'percent' }, { key: 'dmom', label: 'Δ MoM', type: 'percent' }, { key: 'updated', label: 'Updated', type: 'date' }],
     rows: list.map((a) => ({ ...(({ last, mom }) => ({ dlast: last?.pct ?? null, dmom: mom?.pct ?? null }))(accountChange(a)),

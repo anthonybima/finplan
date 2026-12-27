@@ -13,6 +13,7 @@ import { normYear } from './wealthYears';
 import { detectInstitution } from './institutions';
 import { parseTenor, tenorFromName } from './tenor';
 import { detectCurrency, idrValue, isFx } from './fx';
+import { FX_SHEET } from './fxLots';
 import { bondInfo } from './bonds';
 import { policyFrom } from './insurance';
 
@@ -30,7 +31,7 @@ export async function readGrids(file: File): Promise<{ grids: Grid[]; json?: any
   if (n.endsWith('.xlsx') || n.endsWith('.xls') || n.endsWith('.ods')) {
     const XLSX = await import('xlsx');
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
-    const grids = wb.SheetNames.map((sn) => {
+    const grids = wb.SheetNames.filter((sn) => sn !== FX_SHEET).map((sn) => { // our own list of FX transactions is not a list of accounts
       const raw = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, dateNF: 'yyyy-mm-dd', defval: '' }) as unknown[][];
       return toGrid(sn, raw.map((r) => r.map((c) => (c == null ? '' : String(c)))));
     }).filter((g): g is Grid => !!g);

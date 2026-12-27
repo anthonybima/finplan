@@ -8,6 +8,7 @@ import { ownerOf, accountsOfOwner, mainOwner, ownerList } from './portfolios';
 import { groupOf } from './institutions';
 import { bondInfo } from './bonds';
 import { rateOf, rateInfo, ccyInfo, fmtFx, isFx, fmtRate, liveIdr } from './fx';
+import { lotsAsOf, lotsSummary, lotsYear } from './fxLots';
 import { refOf } from './accountNo';
 import { monthKey, today } from './format';
 import { yearOf } from './wealthYears';
@@ -180,11 +181,14 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     if (basis === 'saatIni') current.push(label);
     else if (point && point.d < `${year}-12-01`) old.push(`${label} (${point.d})`);
     const c = findCode(code, debt) as SptCode;
+    // kurs perolehan: with transactions, the weighted average of those up to 31 Dec of the tax year
+    const lots = isFx(a) && a.fxLots?.length ? a.fxLots : undefined;
+    const costRate = lots ? lotsSummary(lotsAsOf(lots, `${year}-12-31`)).avgRate : a.avgRate;
     const fx = isFx(a) ? `mata uang ${a.currency}${has || units == null ? '' : ` ${fmtFx(units, a.currency)} × kurs Rp ${fmtRate(end!.rate)}`}` : '';
     const note = [`Pemilik: ${ownerOf(a, s)}`, a.kind === 'receivable' && counterpartyOf(a) ? `Debitur: ${counterpartyOf(a)}` : '', fx,
-      isFx(a) && a.avgRate ? `kurs perolehan Rp ${fmtRate(a.avgRate)}` : '',
+      isFx(a) && costRate ? `kurs perolehan Rp ${fmtRate(costRate)}` : '',
       basis === 'saatIni' ? 'saldo saat ini (bukan per 31 Des)' : point ? `saldo riwayat ${point.d}` : ''].filter(Boolean).join('; ');
-    const cost = costFor(d, year, a.id), tahun = a.opened?.slice(0, 4) || cost?.tahun || '';
+    const cost = costFor(d, year, a.id), tahun = (lots && lotsYear(lots)) || a.opened?.slice(0, 4) || cost?.tahun || '';
     targets.push({ id: a.id, kode: c.code, nama: label, ref: a.ref || refOf(a.accountNo), currency: a.currency, debt });
     if (!tahun) noYear.push(label);
     if (debt) {
@@ -194,12 +198,12 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
       if (g) guessed.push(label);
       // cost: typed or carried; cash at its balance (face value); synced positions from their average price
       // foreign currency with an average rate: nilai perolehan = units × kurs perolehan
-      const fxCost = fxa && a.avgRate && units != null ? Math.round(units * a.avgRate) : 0;
+      const fxCost = fxa && costRate && units != null ? Math.round(units * costRate) : 0;
       const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !fxCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
       const nilaiPerolehan = fxCost ? typedCost || fxCost : kas ? value : typedCost || sc;
       if (!nilaiPerolehan) noCost.push(label);
       // rate behind a cost in foreign units: the average rate (units × avg), or today's rate for synced positions' average price
-      const rateCost = fxCost && !typedCost ? a.avgRate : sc && valas.currency ? s.usdIdr : undefined;
+      const rateCost = fxCost && !typedCost ? costRate : sc && valas.currency ? s.usdIdr : undefined;
       harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, noRekening: a.accountNo || undefined, basis, ...valas, ...(rateCost ? { rateCost } : {}), ...(sc ? { estimasiPerolehan: true } : {}) });
     }
   }

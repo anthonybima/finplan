@@ -31,6 +31,8 @@ export type HistorySrc = 'manual' | 'import' | 'statement' | 'sync' | 'update';
 export interface BalancePoint { d: string; v: number; fx?: number; r?: number; ro?: boolean; src?: HistorySrc } // r = live rate that day; ro = only the rate moved (not an upload)
 export type FxValuation = 'live' | 'average';
 
+export interface FxLot { id: string; date: string; type: 'opening' | 'buy' | 'sell' | 'interest'; amount: number /* units, > 0 */; rate: number /* Rp per unit */; note?: string }
+
 export interface Account {
   id: string;
   name: string;
@@ -48,6 +50,7 @@ export interface Account {
   fxBalance?: number;   // amount in that currency; `balance` is its rupiah value under the chosen valuation (lib/fx.ts idrValue)
   avgRate?: number;     // rupiah per 1 unit of `currency`: the average acquisition rate (kurs perolehan, lib/fxCost.ts)
   avgRateAuto?: boolean; // false = typed by hand; otherwise maintained from balance changes
+  fxLots?: FxLot[];     // transactions in the foreign currency; when present, `avgRate` comes from them only (lib/fxLots.ts)
   valuation?: FxValuation; // overrides settings.fxValuation for this account
   maturity?: string;    // maturity date (bonds, time deposits), YYYY-MM-DD
   tenorMonths?: number; // duration / term (jangka waktu) of a deposit, bond or loan, in months

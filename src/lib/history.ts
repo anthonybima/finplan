@@ -67,8 +67,8 @@ export function withBalanceHistory(prev: AppData | null | undefined, next: AppDa
 /** First load: give every account without history its first reading. */
 export const seedHistory = (d: AppData): AppData => withBalanceHistory(null, d);
 
-/** A copy of an account to save as a new one: new id, " (copy)" name; account number, sync link and balance history are not copied (the copy starts its own). */
+/** A copy of an account to save as a new one: new id, " (copy)" name; account number, sync link, transactions and balance history are not copied (the copy starts its own). */
 export function duplicateOf(x: Account, id: string, day = today()): Account {
-  const { accountNo, ref, synced, needsBalance, history, ...rest } = x; void accountNo; void ref; void synced; void needsBalance; void history;
+  const { accountNo, ref, synced, needsBalance, history, fxLots, ...rest } = x; void accountNo; void ref; void synced; void needsBalance; void history; void fxLots;
   return { ...rest, id, name: `${x.name} (copy)`, updatedAt: day };
 }
