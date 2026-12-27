@@ -24,7 +24,8 @@ export const PTKP_STATUS: Record<NonNullable<Taxpayer['status']>, string> = { TK
 export const sptKey = (s: AppData['settings'], year: number, owner = 'all') => (owner === 'all' || owner.trim().toLowerCase() === mainOwner(s).toLowerCase() ? String(year) : `${year}|${owner.trim()}`);
 
 /** Last completed tax year (today 2026-12-04 → 2025). */
-export const defaultTaxYear = (now = new Date()) => now.getFullYear() - 1;
+/** Tax year to open: the year still being prepared from October (year-end balances are near), else the year being filed (due 31 March). */
+export const defaultTaxYear = (now = new Date()) => (now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1);
 
 export interface HartaRow {
   kode: string; kodeLegacy: string; kategori: string; nama: string;
@@ -243,7 +244,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   }
   if (accounts.some((a) => a.kind === 'receivable' && a.interestRate)) warnings.push('Bunga pinjaman yang Anda berikan tidak final: tambahkan ke penghasilan neto lain.');
   if (year >= Number(today().slice(0, 4))) warnings.push(`Tahun pajak ${year} belum berakhir: semua angka sementara.`);
-  if (later.length) warnings.push(`${later.length} akun tidak dimasukkan karena tahun perolehan setelah ${year}: ${names(later)}.`);
+  if (later.length) warnings.unshift(`${later.length} akun tidak dimasukkan karena dibuka/diperoleh setelah ${year} (masuk SPT ${year + 1}): ${names(later)}. Pilih tahun pajak ${year + 1} untuk melihatnya.`);
   if (noBalance.length) warnings.push(`${noBalance.length} akun belum punya saldo: ${names(noBalance)}.`);
   if (current.length) warnings.push(`${current.length} baris memakai saldo saat ini, bukan per 31 Desember ${year}: ${names(current)}. Isi nilai 31 Des di tabel.`);
   if (old.length) warnings.push(`${old.length} baris memakai saldo riwayat sebelum Desember ${year}: ${names(old)}. Periksa nilainya.`);
