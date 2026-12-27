@@ -16,9 +16,9 @@ export function sptTables(r: SptResult): Table[] {
   const y = r.year;
   const A: Table = {
     sheet: 'L-1 A Harta', title: `L-1 A — Daftar Harta pada 31 Desember ${y}`,
-    head: ['No', 'Kode Harta (Coretax)', 'Kode (lama)', 'Kategori', 'Nama harta', 'Tahun perolehan', 'Nilai perolehan (Rp)', `Nilai per 31 Des ${y} (Rp)`, 'Keterangan'],
-    body: r.harta.map((h, i) => [i + 1, h.kode, h.kodeLegacy, h.kategori, h.nama, h.tahunPerolehan, nz(h.nilaiPerolehan), h.nilaiSaatIni, h.keterangan]),
-    total: ['', '', '', '', 'Jumlah harta', '', '', r.totals.harta, ''], widths: [7, 14, 11, 24, 38, 13, 21, 24, 38], nums: [6, 7],
+    head: ['No', 'Kode Harta (Coretax)', 'Kode (lama)', 'Kategori', 'Nama harta', 'Nomor rekening', 'Tahun perolehan', 'Nilai perolehan (Rp)', `Nilai per 31 Des ${y} (Rp)`, 'Keterangan'],
+    body: r.harta.map((h, i) => [i + 1, h.kode, h.kodeLegacy, h.kategori, h.nama, h.noRekening || '', h.tahunPerolehan, nz(h.nilaiPerolehan), h.nilaiSaatIni, h.keterangan]),
+    total: ['', '', '', '', 'Jumlah harta', '', '', '', r.totals.harta, ''], widths: [7, 13, 10, 20, 32, 22, 12, 19, 22, 33], nums: [7, 8],
   };
   const B: Table = {
     sheet: 'L-1 B Utang', title: `L-1 B — Daftar Utang pada 31 Desember ${y}`,

@@ -1,12 +1,11 @@
 /**
  * What each table exports: its visible columns as an ExportSpec (lib/tableExport.ts). Pure functions, so they can be unit tested.
  * `ids` = the selected rows (null / empty = every row given). Rupiah amounts, plus the original currency where a table shows one.
- * Privacy: account numbers appear only as the masked ref (···1234); policy numbers too.
+ * Exports carry full account and policy numbers (the user's own files); screens and Ask Claude keep the masked ref.
  */
 import type { AppData, Goal, Holding, Txn } from './types';
 import type { ExportSpec, Column } from './tableExport';
 import { today } from './format';
-import { refOf } from './accountNo';
 import { groupOf } from './institutions';
 import { KIND_LABEL } from './accountKinds';
 import { ASSUMPTIONS } from './risk';
@@ -37,7 +36,7 @@ export function accountsSpec(d: AppData, ids: Ids, pf = 'all', all = d.accounts)
     columns: [T('name', 'Account', 28), T('group', 'Bank / app'), T('kind', 'Type'), T('owner', 'Owner'), T('portfolio', 'Portfolio'), T('ref', 'Account no.'), T('currency', 'Currency'), { key: 'native', label: 'Amount (original currency)', type: 'number' }, M('balance', 'Balance (Rp)'), { key: 'avgRate', label: 'Avg rate', type: 'number' }, { key: 'liveRate', label: 'Live rate', type: 'number' }, M('fxGain', 'FX gain (Rp)'), { key: 'rate', label: 'Interest', type: 'percent' }, { key: 'opened', label: 'Since' }, { key: 'maturity', label: 'Maturity', type: 'date' }, { key: 'dlast', label: 'Δ last update', type: 'percent' }, { key: 'dmom', label: 'Δ MoM', type: 'percent' }, { key: 'updated', label: 'Updated', type: 'date' }],
     rows: list.map((a) => ({ ...(({ last, mom }) => ({ dlast: last?.pct ?? null, dmom: mom?.pct ?? null }))(accountChange(a)),
       name: a.name, group: groupOf(a) === 'Other' ? '' : groupOf(a), kind: KIND_LABEL[a.kind] + (a.assetClass && a.kind !== 'debt' ? ` · ${short(a.assetClass)}` : ''), owner: ownerOf(a, d.settings),
-      portfolio: pfs.find((p) => p.id === portfolioOf(a))?.name || 'Personal', ref: a.ref || refOf(a.accountNo) || '', currency: a.currency || 'IDR',
+      portfolio: pfs.find((p) => p.id === portfolioOf(a))?.name || 'Personal', ref: a.accountNo || a.ref || '', currency: a.currency || 'IDR',
       native: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * (isFx(a) ? a.fxBalance ?? 0 : a.balance), balance: a.needsBalance ? null : (a.kind === 'debt' ? -1 : 1) * a.balance,
       avgRate: isFx(a) ? a.avgRate ?? null : null, liveRate: isFx(a) ? rateOf(d.settings, a.currency) : null, fxGain: fxGain(a, d.settings)?.abs ?? null,
       rate: a.interestRate != null ? a.interestRate / 100 : null, opened: a.opened?.slice(0, 4) || '', maturity: a.maturity, updated: a.updatedAt,
@@ -90,13 +89,13 @@ export function goalsSpec(d: AppData, goals: Goal[], ids: Ids): ExportSpec {
   };
 }
 
-/** Insurance policies (policy number masked, like account numbers). */
+/** Insurance policies (full policy number, like account numbers). */
 export function policiesSpec(d: AppData, ids: Ids): ExportSpec {
   const all = d.policies || [], rows = pick(all, ids);
   return {
     title: 'Insurance policies', subtitle: sub(ids, rows.length, String(all.length)), filename: file('insurance'),
     columns: [T('name', 'Policy', 26), T('insurer', 'Insurer'), T('type', 'Type'), T('no', 'Policy no.'), T('insured', 'Insured'), T('currency', 'Currency'), { key: 'cover', label: 'Coverage (original)', type: 'number' }, { key: 'premium', label: 'Premium (original)', type: 'number' }, T('freq', 'Paid'), M('perYear', 'Premium per year (Rp)'), { key: 'end', label: 'Ends', type: 'date' }, { key: 'due', label: 'Next due', type: 'date' }, T('status', 'Status')],
-    rows: rows.map((p: Policy) => ({ name: p.name, insurer: p.insurer, type: typeLabel(p.type), no: refOf(p.policyNo) || '', insured: p.insured, currency: p.currency || 'IDR', cover: p.coverage ?? null, premium: p.premium ?? null, freq: FREQ.find(([f]) => f === (p.premiumFreq || 'monthly'))?.[1] || '', perYear: perYear(p) ? Math.round(perYear(p) * (p.currency && p.currency !== 'IDR' ? rateInfo(d.settings, p.currency).rate : 1)) : null, end: p.endDate, due: p.nextDue, status: p.status || 'active' })),
+    rows: rows.map((p: Policy) => ({ name: p.name, insurer: p.insurer, type: typeLabel(p.type), no: p.policyNo || '', insured: p.insured, currency: p.currency || 'IDR', cover: p.coverage ?? null, premium: p.premium ?? null, freq: FREQ.find(([f]) => f === (p.premiumFreq || 'monthly'))?.[1] || '', perYear: perYear(p) ? Math.round(perYear(p) * (p.currency && p.currency !== 'IDR' ? rateInfo(d.settings, p.currency).rate : 1)) : null, end: p.endDate, due: p.nextDue, status: p.status || 'active' })),
     totals: { perYear: 'sum' },
   };
 }

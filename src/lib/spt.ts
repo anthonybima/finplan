@@ -33,6 +33,7 @@ export interface HartaRow {
   nilaiSaatIni: number;        // rupiah, 31 December of the tax year (or today's balance, see `basis`)
   keterangan: string;
   accountId: string;
+  noRekening?: string;          // full account number, for exports only (screens show the masked ref)
   basis: Basis;
   estimasiPerolehan?: boolean; // cost taken from synced positions at today's exchange rate
 }
@@ -160,7 +161,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
       const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !fxCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
       const nilaiPerolehan = fxCost ? typedCost || fxCost : kas ? value : typedCost || sc;
       if (!nilaiPerolehan) noCost.push(label);
-      harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, basis, ...(sc ? { estimasiPerolehan: true } : {}) });
+      harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, noRekening: a.accountNo || undefined, basis, ...(sc ? { estimasiPerolehan: true } : {}) });
     }
   }
 
