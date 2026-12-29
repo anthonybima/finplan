@@ -205,11 +205,13 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
       // foreign currency with an average rate: nilai perolehan = units × kurs perolehan
       const fxCost = fxa && costRate && units != null ? Math.round(units * costRate) : 0;
       const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !fxCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
-      const nilaiPerolehan = fxCost ? typedCost || fxCost : kas && !isFx(a) && !valas.currency ? value : typedCost || sc;
+      const known = fxCost ? typedCost || fxCost : kas && !isFx(a) && !valas.currency ? value : typedCost || sc;
+      // every harta row needs a nilai perolehan: with no cost known, the 31 Dec value stands in (marked; a typed cost wins)
+      const nilaiPerolehan = known || value, perolehanDefault = !known && value > 0;
       if (!nilaiPerolehan) noCost.push(label);
       // rate behind a cost in foreign units: the average rate (units × avg), or today's rate for synced positions' average price
       const rateCost = fxCost && !typedCost ? costRate : sc && valas.currency ? s.usdIdr : undefined;
-      harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : note, accountId: a.id, noRekening: a.accountNo || undefined, basis, ...valas, ...(rateCost ? { rateCost } : {}), ...(sc ? { estimasiPerolehan: true } : {}) });
+      harta.push({ kode: c.code, kodeLegacy: c.legacy, kategori: GROUP_LABEL[c.group], nama: label, tahunPerolehan: tahun, nilaiPerolehan, nilaiSaatIni: value, keterangan: sc ? `${note}; nilai perolehan estimasi dari harga rata-rata posisi` : perolehanDefault ? `${note}; nilai perolehan = nilai 31 Des (belum diisi)` : note, accountId: a.id, noRekening: a.accountNo || undefined, basis, ...valas, ...(rateCost ? { rateCost } : {}), ...(sc || perolehanDefault ? { estimasiPerolehan: true } : {}) });
     }
   }
 
@@ -233,7 +235,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
       if (pick !== 'keep') continue;
       const note = `dari SPT ${prev.year}; tidak ada akunnya di FinPlan, nilai belum diperbarui`;
       if (debt) utang.push({ kode: p.kode, deskripsi: p.nama, pemberiUtang: p.nama, tahun: p.tahun, saldo: v, accountId: `prev:${p.key}`, keterangan: note, basis: 'sptLalu', jumlahAwal: v });
-      else harta.push({ kode: p.kode, kodeLegacy: c?.legacy || '', kategori: c ? GROUP_LABEL[c.group] : '', nama: p.nama, tahunPerolehan: p.tahun, nilaiPerolehan: p.perolehan || (p.kode.startsWith('1') ? v : 0), nilaiSaatIni: v, keterangan: note, accountId: `prev:${p.key}`, basis: 'sptLalu' });
+      else harta.push({ kode: p.kode, kodeLegacy: c?.legacy || '', kategori: c ? GROUP_LABEL[c.group] : '', nama: p.nama, tahunPerolehan: p.tahun, nilaiPerolehan: p.perolehan || v, nilaiSaatIni: v, keterangan: note, accountId: `prev:${p.key}`, basis: 'sptLalu' });
     }
     const net = (f: 'prev' | 'now') => sum(rows.map((r) => (r.debt ? -r[f] : r[f])));
     compare = { year: prev.year, rows, hartaBersihPrev: net('prev'), hartaBersih: net('now') };
@@ -271,7 +273,7 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const final = finalInterest(accounts, year, (a) => valueOf.get(a.id) ?? 0).map((f) => ({ ...f, sumber: labelOf(byId.get(f.accountId)!) }));
 
-  const totals = { harta: sum(harta.map((r) => r.nilaiSaatIni)), hartaPerolehan: sum(harta.map((r) => r.nilaiPerolehan)), perolehanMissing: harta.filter((r) => !r.nilaiPerolehan).length,
+  const totals = { harta: sum(harta.map((r) => r.nilaiSaatIni)), hartaPerolehan: sum(harta.map((r) => r.nilaiPerolehan)), perolehanMissing: harta.filter((r) => /belum diisi/.test(r.keterangan)).length, // rows whose cost is the 31 Dec stand-in
     utang: sum(utang.map((r) => r.saldo)), utangPerolehan: sum(utang.map((r) => r.jumlahAwal)), hartaBersih: 0, penghasilan: penghasilan.total };
   totals.hartaBersih = totals.harta - totals.utang;
 

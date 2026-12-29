@@ -147,7 +147,7 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
           <tr className="group-row"><td colSpan={4}><b>Harta bersih (harta − utang)</b></td><td className={`r ${r.totals.hartaBersih < 0 ? 'neg' : ''}`}><b>{money(r.totals.hartaBersih)}</b></td></tr>
         </tbody>
       </table></div>
-      {r.totals.perolehanMissing > 0 && <div className="small warn-text mt-xs">Nilai perolehan kosong pada {r.totals.perolehanMissing} baris</div>}
+      {r.totals.perolehanMissing > 0 && <div className="small warn-text mt-xs">{r.totals.perolehanMissing} baris belum punya nilai perolehan: sementara diisi nilai 31 Des — isi nilai sebenarnya di tabel</div>}
       <div className="small muted mt-xs">Rekening bersaldo nol tidak dimasukkan. Nilai perolehan kas = saldonya; harta lain: isi di tabel atau impor SPT tahun lalu.</div>
       {r.excluded.length > 0 && <details className="mt-s" data-testid="spt-excluded"><summary className="small"><b>Tidak dilaporkan ({r.excluded.length})</b></summary>
         {r.excluded.map((a) => <div key={a.id} className="item"><div className="grow">{a.name}<div className="small muted">{a.kind === 'debt' ? 'Utang · ' : ''}{money(a.balance)}</div></div>{lapor(a, false, 'Laporkan')}</div>)}
