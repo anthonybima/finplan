@@ -37,7 +37,7 @@ import { InsuranceSection } from '../components/Insurance';
 import { bondInfo, maturityLabel } from '../lib/bonds';
 import { fmtTenor, parseTenor } from '../lib/tenor';
 import { fxGain, idrValue, valuationRate, ccyInfo, CURRENCIES, exposure, fetchRates, fmtFx, fmtRate, isFx, parseFxAmount, rateInfo, rateOf, usdOf, usedCurrencies, withRate } from '../lib/fx';
-import { fxSummary, knownRate, seedAvgRate, withFxCost } from '../lib/fxCost';
+import { fxSummary, withFxCost, historyRate, needsCostRate } from '../lib/fxCost';
 import { FxLots } from '../components/FxLots';
 import { FxValuationToggle } from '../components/FxValuation';
 /** Small tag with the account holder's name (only when set). */
@@ -135,7 +135,7 @@ import { inSpt, withSptInclude } from '../lib/sptCodes';
 import { exportActions, ExportMenu, PickModal, SelBox, SelectionBar, SelHead, SelScope, TableTools, type BarAction } from '../components/SelectionBar';
 import { accountsSpec, currencySpec, holdingsSpec, ratesSpec, yearSpec } from '../lib/tableSpecs';
 import StatementImport from '../components/StatementImport';
-import { MAIN, ownerData, ownerList, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
+import { MAIN, ownerData, mainOwner, ownerList, portfolioData, portfolioList, portfolioOf, portfolioTotals, withPortfolio, assignPortfolio, savePortfolio, deletePortfolio, type Portfolio } from '../lib/portfolios';
 export { groupOf };
 const signed = (a: Account) => (a.kind === 'debt' ? -a.balance : a.balance);
 export function groupAccounts(accts: Account[]) {
@@ -317,6 +317,8 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
   const [by, setBy] = useState<GroupBy>(() => { try { return (localStorage.getItem('finplan.wealthGroup') as GroupBy) || 'type'; } catch { return 'type'; } });
   const pickBy = (v: GroupBy) => { setBy(v); try { localStorage.setItem('finplan.wealthGroup', v); } catch { /* */ } };
   const missing = data.accounts.filter((a) => a.needsBalance && !a.synced);
+  // mandatory fields older data does not have: nothing is filled in until you save it in Bulk edit
+  const noOwner = data.accounts.filter((a) => !a.owner?.trim()), noRate = data.accounts.filter((a) => needsCostRate(a, data.settings));
   const banks = useMemo(() => groupAccounts(data.accounts), [data.accounts]);
   const cards = useMemo(() => (by === 'currency' ? groupByCurrency(data.accounts) : banks), [by, banks, data.accounts]);
   const [groupEdit, setGroupEdit] = useState<string | null>(null);
@@ -381,6 +383,10 @@ export default function Wealth({ data: full, update, go, openImport, enterBalanc
       {missing.length > 0 && view !== 'compact' && (
         <div className="w-missing mt-s"><span className="small"><b>{missing.length}</b> without a balance</span>
           <button className="btn sm primary" onClick={() => enterBalances?.(missing.map((a) => a.id))}>Enter balances</button></div>
+      )}
+      {!bulkEdit && (noOwner.length > 0 || noRate.length > 0) && (
+        <div className="w-missing mt-s" data-testid="required-banner"><span className="small">{[noOwner.length && `${noOwner.length} akun belum punya pemilik`, noRate.length && `${noRate.length} akun valas belum punya kurs perolehan`].filter(Boolean).join(' / ')}</span>
+          <button className="btn sm primary" onClick={() => { setBulkIds([...new Set([...noOwner, ...noRate].map((a) => a.id))]); setBulkEdit(true); }}>Lengkapi di Bulk edit</button></div>
       )}
       {bulkEdit ? <BulkEditAccounts data={data} update={update} only={bulkIds} onClose={() => { setBulkEdit(false); setBulkIds(undefined); }} defaultPortfolio={cur === 'all' ? MAIN : cur} /> : view === 'compact' ? <CompactList data={data} by={by} reveal={reveal} onOpen={open} missing={missing.length} onEnter={() => enterBalances?.(missing.map((a) => a.id))} /> : view === 'table' ? <WealthTable data={data} by={by} reveal={reveal} cur={cur} update={update} onBulk={(ids) => { setBulkIds(ids); setBulkEdit(true); }} onEdit={open} setAccountYear={setAccountYear} setHoldingYear={setHoldingYear} /> : by !== 'type' ? (
       <div className="grid g2 mt">
@@ -493,7 +499,10 @@ function GroupsModal({ data, update, start, onClose }: { data: ViewProps['data']
 }
 
 function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, update, groups, owners, settings, pfs, defaultPortfolio }: { a?: Account; draft?: Account; preset?: boolean; onDuplicate?: (copy: Account) => void; onConnections: () => void; onClose: () => void; update: ViewProps['update']; groups: string[]; owners: string[]; settings: ViewProps['data']['settings']; pfs: Portfolio[]; defaultPortfolio: string }) {
-  const [x, setX] = useState<Account>(a ?? draft ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) });
+  const [x, setX] = useState<Account>(() => {
+    const base: Account = a ?? draft ?? { id: uid(), name: '', kind: 'bank', balance: 0, updatedAt: today(), ...(defaultPortfolio !== MAIN ? { portfolio: defaultPortfolio } : {}) };
+    return base.owner?.trim() ? base : { ...base, owner: mainOwner(settings) };
+  });
   const set = (p: Partial<Account>) => setX((y) => ({ ...y, ...p }));
   const [balTouched, setBalTouched] = useState(false);
   const guess = detectInstitution(x.name);
@@ -502,12 +511,14 @@ function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, u
   const setLoan = (p: Partial<NonNullable<Account['loan']>>) => setX((y) => ({ ...y, loan: { direction: directionOf(y), counterparty: '', ...y.loan, ...p } }));
   const setCounterparty = (cp: string) => setX((y) => { const auto = loanName(directionOf(y), y.loan?.counterparty ?? ''); return { ...y, ...(!y.name || y.name === auto ? { name: loanName(directionOf(y), cp) } : {}), loan: { direction: directionOf(y), ...y.loan, counterparty: cp } }; });
   const setPrincipal = (principal: number) => setX((y) => ({ ...y, ...(!a && !balTouched ? (isFx(y) ? { fxBalance: principal } : { balance: principal }) : {}), loan: { direction: directionOf(y), counterparty: '', ...y.loan, principal: principal || undefined } }));
-  const canSave = !!(x.name || x.loan?.counterparty?.trim());
-  const synced = !!a?.synced; // fed by a connection: name, type, currency and balance are read-only
+    const synced = !!a?.synced; // fed by a connection: name, type, currency and balance are read-only
   const [avgKey, setAvgKey] = useState(0); // remounts the average-rate input when "Auto" is switched
   const [balKey, setBalKey] = useState(0); // remounts the balance input when a transaction changes it
   const valued = withFxCost(a, x, settings); // what saving will give: average rate and rupiah value
-  const computed = isFx(x) ? seedAvgRate(x, knownRate(x, settings)) : undefined;
+  const was = a ? a.currency : x.currency; // history in another currency gives no rate
+  const computed = isFx(x) && was === x.currency ? historyRate(x, settings) : undefined;
+  const noOwner = !x.owner?.trim(), noRate = needsCostRate(x, settings, was);
+  const canSave = !!(x.name || x.loan?.counterparty?.trim()) && !noOwner && !noRate;
   /** only the fields a re-sync keeps, and only those you changed */
   const saveSynced = () => {
     const y: Account = { ...withPortfolio(x, portfolioOf(x)), group: x.group?.trim() || undefined, owner: x.owner?.trim() || undefined, opened: normYear(x.opened) };
@@ -534,9 +545,10 @@ function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, u
             <input className="input" readOnly aria-label={`Average rate (Rp per ${x.currency})`} value={valued.avgRate ? String(Math.round(valued.avgRate * 100) / 100).replace('.', ',') : ''} />
             <div className="small muted mt-xs">From transactions (the kurs perolehan in the SPT). <button type="button" className="linklike" onClick={() => { if (confirm('Remove all transactions of this account to type a rate?')) { setAvgKey((k) => k + 1); set({ fxLots: undefined, avgRate: valued.avgRate }); } }}>Remove transactions to type a rate</button></div>
           </> : <>
-            <input className="input" inputMode="decimal" aria-label={`Average rate (Rp per ${x.currency})`} placeholder={valued.avgRate ? fmtRate(valued.avgRate) : 'your kurs rata-rata'} defaultValue={x.avgRate ? String(Math.round(x.avgRate * 100) / 100).replace('.', ',') : ''} key={'avg' + x.currency + avgKey} onChange={(e) => set({ avgRate: parseFxAmount(e.target.value) || undefined, avgRateAuto: false })} />
+            <input className="input" inputMode="decimal" aria-label={`Average rate (Rp per ${x.currency})`} placeholder={computed ? fmtRate(computed) : `today: ${fmtRate(rateOf(settings, x.currency))}`} aria-invalid={noRate} defaultValue={x.avgRate ? String(Math.round(x.avgRate * 100) / 100).replace('.', ',') : ''} key={'avg' + x.currency + avgKey} onChange={(e) => set({ avgRate: parseFxAmount(e.target.value) || undefined, avgRateAuto: false })} />
+            {noRate && <div className="small warn-text mt-xs" role="alert">Isi kurs perolehan (Rp per {x.currency})</div>}
             <label className="small row mt-xs" style={{ gap: 6, alignItems: 'center' }}><input type="checkbox" checked={x.avgRateAuto !== false} onChange={(e) => { setAvgKey((k) => k + 1); set(e.target.checked ? { avgRateAuto: true, avgRate: computed } : { avgRateAuto: false }); }} /> Auto from history</label>
-            <div className="small muted mt-xs" data-testid="avg-hint">{computed ? `From history: Rp ${fmtRate(computed)}` : 'No history yet: the live rate starts the average.'} This is the kurs perolehan in the SPT.</div></>}</Field>
+            <div className="small muted mt-xs" data-testid="avg-hint">{computed ? `From history: Rp ${fmtRate(computed)}` : 'Belum ada riwayat: isi kurs yang Anda bayar.'} This is the kurs perolehan in the SPT.</div></>}</Field>
           <Field label="Rupiah value uses"><select className="input" aria-label="Rupiah value uses" value={x.valuation ?? ''} onChange={(e) => set({ valuation: (e.target.value || undefined) as Account['valuation'] })}>
             <option value="">App setting ({settings.fxValuation === 'live' ? 'live rate' : 'my average rate'})</option><option value="average">My average rate</option><option value="live">Live rate</option></select></Field>
         </> : <Field label={loanKind ? 'Outstanding balance' : 'Current balance / value'}>{synced ? <input className="input" readOnly aria-label="Current balance / value" value={money(x.balance)} /> : <MoneyInput value={x.balance} onChange={(balance) => { setBalTouched(true); set({ balance }); }} />}{x.needsBalance && !balTouched && <div className="small muted mt-s"><NoBal /> imported without an amount</div>}</Field>}
@@ -549,7 +561,8 @@ function AccountModal({ a, draft, preset, onDuplicate, onConnections, onClose, u
         </>}
         <Field label="Bank / app (group)"><input className="input" list="acct-groups" value={x.group ?? ''} placeholder={guess ? `${guess} (auto)` : 'e.g. Mayapada'} onChange={(e) => set({ group: e.target.value || undefined })} />
           <datalist id="acct-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></Field>
-        <Field label="Pemilik rekening (owner)"><input className="input" list="acct-owners" autoComplete="off" value={x.owner ?? ''} placeholder="kosong = pemilik utama, mis. Anthony / Pasangan" onChange={(e) => set({ owner: e.target.value || undefined })} />
+        <Field label="Pemilik rekening (owner)"><input className="input" list="acct-owners" autoComplete="off" required aria-label="Belongs to (owner)" aria-invalid={noOwner} value={x.owner ?? ''} placeholder="mis. Anthony / Pasangan" onChange={(e) => set({ owner: e.target.value || undefined })} />
+          {noOwner && <div className="small warn-text mt-xs" role="alert">Pilih pemilik akun</div>}
           <datalist id="acct-owners">{owners.map((o) => <option key={o} value={o} />)}</datalist></Field>
         <Field label="Kode SPT Tahunan"><SptCodeSelect account={x} onChange={(sptCode) => set({ sptCode })} /></Field>
         <Field label="Lapor di SPT (Report in SPT)"><input type="checkbox" role="switch" aria-label="Lapor di SPT (Report in SPT)" style={{ alignSelf: 'flex-start' }} checked={inSpt(x)} onChange={(e) => setX((y) => withSptInclude(y, e.target.checked))} /></Field>
@@ -657,7 +670,7 @@ function WealthTable({ data, by, reveal, cur, update, onBulk, onEdit, setAccount
         </Table></div>
         </SelScope>
         {ask === 'portfolio' && <PickModal title="Move to portfolio" label="Portfolio" options={pfs.map((p) => [p.id, p.name])} initial={cur === 'all' ? MAIN : cur} confirm="Move" note="Synced app accounts move too." onClose={() => setAsk(null)} onApply={(pid) => { patch((a) => withPortfolio(a, pid), `Moved to “${pfs.find((p) => p.id === pid)?.name}”`); sel.clear(); }} />}
-        {ask === 'owner' && <PickModal title="Set owner" label="Owner (pemilik)" suggestions={ownerList(data)} allowEmpty confirm="Set owner" note="Leave empty to clear the owner (the main taxpayer then owns them)." onClose={() => setAsk(null)} onApply={(v) => patch((a) => ({ ...a, owner: v || undefined }), v ? `Owner “${v}”` : 'Owner cleared')} />}
+        {ask === 'owner' && <PickModal title="Set owner" label="Owner (pemilik)" suggestions={ownerList(data)} confirm="Set owner" onClose={() => setAsk(null)} onApply={(v) => patch((a) => ({ ...a, owner: v || undefined }), v ? `Owner “${v}”` : 'Owner cleared')} />}
         {ask === 'group' && <PickModal title="Set group / bank" label="Bank / app" suggestions={knownGroups(data.accounts.map((a) => groupOf(a)).filter((g) => g && g !== 'Other'))} allowEmpty confirm="Set group" note="Leave empty to clear the group." onClose={() => setAsk(null)} onApply={(v) => patch((a) => ({ ...a, group: v || undefined }), v ? `Group “${v}”` : 'Group cleared')} />}
       </Card>
       {hs.length > 0 && <HoldingsTable hs={hs} data={data} update={update} setHoldingYear={setHoldingYear} />}

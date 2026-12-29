@@ -9,13 +9,14 @@ import { PortfolioReview, NumIn } from './SmartScan';
 import { availableEngines, askVision, runScan, scanPrompt, normaliseAI, type Engines, type ScanResult } from '../lib/smartScan';
 import { knownGroups } from '../lib/institutions';
 import { cleanNo, refOf } from '../lib/accountNo';
-import { CURRENCIES, toIdr } from '../lib/fx';
+import { CURRENCIES, parseFxAmount, rateOf, toIdr } from '../lib/fx';
+import { knownRate } from '../lib/fxCost';
 import {
-  accountsPrompt, accountsSheet, aiToAccounts, applyAccounts, detectKind, gridToAccounts, gridToPortfolio, guessAccountMap, guessPortfolioMap,
+  accountsPrompt, accountsSheet, aiToAccounts, applyAccounts, detectKind, importAutoOwners, importNeedsRate, gridToAccounts, gridToPortfolio, guessAccountMap, guessPortfolioMap,
   isExampleAccount, isExamplePosition, jsonToTables, portfolioSheet, readGrids, sourceFromGrid, textToGrids, toCSV, workbook, type AccountMap, type AccountRow, type Grid, type PortfolioMap, type TableKind,
 } from '../lib/dataImport';
 import type { Page } from '../App';
-import { MAIN, portfolioList, selectedPortfolio } from '../lib/portfolios';
+import { MAIN, mainOwner, portfolioList, selectedPortfolio } from '../lib/portfolios';
 
 type What = 'auto' | 'accounts' | 'portfolio';
 const KINDS: { v: AccountKind; l: string }[] = [{ v: 'bank', l: 'Bank' }, { v: 'ewallet', l: 'E-wallet' }, { v: 'cash', l: 'Cash' }, { v: 'investment', l: 'Investment' }, { v: 'asset', l: 'Asset' }, { v: 'debt', l: 'Debt' }, { v: 'receivable', l: 'Loan given (piutang)' }];
@@ -32,6 +33,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
   const [acct, setAcct] = useState<AccountRow[]>([]);
   const [port, setPort] = useState<ScanResult | null>(null);
   const [portSource, setPortSource] = useState<Source>('manual');
+  const [filled, setFilled] = useState(0); // remounts the rate inputs after "Use today's rate"
   const [step, setStep] = useState<'input' | 'accounts' | 'portfolio'>('input');
   const [eng, setEng] = useState<Engines | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
@@ -136,6 +138,14 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
   const sumIDR = useMemo(() => acct.filter((a) => a.include).reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * toIdr(data.settings, a.currency, a.balance), 0), [acct, data.settings]);
   const setRow = (k: string, p: Partial<AccountRow>) => setAcct((rs) => rs.map((r) => (r.key === k ? { ...r, ...p } : r)));
   const acctTables = (tables || []).filter((t) => t.kind === 'accounts');
+  const noRate = acct.filter((r) => importNeedsRate(r, data)), autoOwners = importAutoOwners(acct, data);
+  /** today's market rate into every flagged row (never a built-in approximation) */
+  const useTodayRate = () => {
+    for (const r of noRate) setRow(r.key, { avgRate: knownRate(r, data.settings) });
+    setFilled((n) => n + 1);
+    const none = [...new Set(noRate.filter((r) => !knownRate(r, data.settings)).map((r) => r.currency))];
+    if (none.length) toast(`Kurs ${none.join(', ')} belum tersedia: isi manual`);
+  };
 
   return (
     <Modal title={step === 'portfolio' ? 'Import data · portfolio' : step === 'accounts' ? 'Import data · accounts' : 'Import data'} onClose={() => { ctl.current?.abort(); onClose(); }} wide>
@@ -217,7 +227,9 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
                           {r.notes?.length ? <div className="small muted" style={{ maxWidth: 240 }}>{r.notes?.filter((n) => !/^No balance/.test(n)).map((n, i) => <div key={i} className={r.include ? '' : 'warn-text'}>{n}</div>)}</div> : null}</td>
                         <td data-l="Type"><select className="input" style={{ minWidth: 120 }} value={r.kind} onChange={(e) => setRow(r.key, { kind: e.target.value as AccountKind })}>{KINDS.map((k) => <option key={k.v} value={k.v}>{k.l}</option>)}</select></td>
                         <td data-l="Balance"><NumIn v={r.balance} on={(v) => setRow(r.key, { balance: Math.abs(v), needsBalance: v ? undefined : r.needsBalance })} />{r.needsBalance && !r.balance && <div className="small muted">not in file: enter now or after import</div>}{ex && ex.balance !== r.balance && <div className="small muted">was {money(ex.balance)}</div>}</td>
-                        <td data-l="Currency"><select className="input" value={r.currency} onChange={(e) => setRow(r.key, { currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select></td>
+                        <td data-l="Currency"><select className="input" value={r.currency} onChange={(e) => setRow(r.key, { currency: e.target.value, avgRate: undefined })}>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select>
+                          {r.currency !== 'IDR' && !r.insurance && <input key={`${r.currency}-${filled}`} className="input sm-input mt-xs" style={{ width: 110, display: 'block' }} inputMode="decimal" aria-label={`kurs perolehan ${r.name}`} aria-invalid={importNeedsRate(r, data)} placeholder={`today: ${rateOf(data.settings, r.currency)}`} defaultValue={r.avgRate ? String(r.avgRate).replace('.', ',') : ''} onChange={(e) => setRow(r.key, { avgRate: parseFxAmount(e.target.value) || undefined })} />}
+                          {importNeedsRate(r, data) && <div className="small warn-text">kurs perolehan wajib</div>}</td>
                         <td data-l="Save as">{r.insurance ? <span className="pill">Insurance · not in net worth</span> : <select className="input" value={r.match} onChange={(e) => setRow(r.key, { match: e.target.value })} style={{ minWidth: 150 }}>
                           <option value="new">＋ New account</option>
                           {manual.map((a) => <option key={a.id} value={a.id}>Update “{a.name}”</option>)}</select>}</td>
@@ -234,6 +246,8 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
               <datalist id="imp-groups">{knownGroups([...acct.map((a) => a.group || ''), ...data.accounts.map((a) => a.group || '')]).map((g) => <option key={g} value={g} />)}</datalist>
             </div>
             <button className="btn sm mt-s" onClick={() => setAcct((rs) => [...rs, { key: crypto.randomUUID(), include: true, name: '', kind: 'bank', balance: 0, currency: 'IDR', match: 'new' }])}><Plus size={14} /> Add row</button>
+            {autoOwners > 0 && <div className="small muted mt-s">Pemilik diisi otomatis: {autoOwners} akun ({mainOwner(data.settings)})</div>}
+            {noRate.length > 0 && <div className="row mt-s" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span className="small warn-text">{noRate.length} akun valas: kurs perolehan wajib (isi, atau hilangkan centang)</span><button className="btn sm" onClick={useTodayRate}>Use today's rate</button></div>}
             <div className="scan-save mt">
               <div className="row" style={{ alignItems: 'center' }}>
                 <div className="small grow">
@@ -241,7 +255,7 @@ export default function ImportData({ data, update, onClose, go, what: what0 = 'a
                   <div className="muted">Matched by account number, then name. Debts are saved as amounts owed. Foreign currencies (USD, SGD…) are kept in their currency and counted at the live rate; USD is converted at Rp {data.settings.usdIdr.toLocaleString('id-ID')}. Synced app accounts (Bitget, Pluang…) are never overwritten.</div>
                 </div>
                 {port && <button className="btn" onClick={() => setStep('portfolio')}>Review {port.rows.length} portfolio positions instead <ArrowRight size={14} /></button>}
-                <button className="btn primary" onClick={saveAccounts}><Check size={15} /> Save accounts</button>
+                <button className="btn primary" disabled={noRate.length > 0} onClick={saveAccounts}><Check size={15} /> Save accounts</button>
               </div>
             </div>
           </>

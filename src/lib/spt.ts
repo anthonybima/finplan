@@ -49,14 +49,17 @@ export interface HartaRow extends FxInfo {
 }
 /** Where a year-end value comes from: typed for 31 Dec, the account's balance history, the current balance, or last year's SPT. */
 export type Basis = '31des' | 'riwayat' | 'saatIni' | 'sptLalu';
-export interface UtangRow extends FxInfo { kode: string; deskripsi: string; pemberiUtang: string; tahun: string; saldo: number; accountId: string; keterangan: string; basis: Basis }
+export interface UtangRow extends FxInfo { kode: string; deskripsi: string; pemberiUtang: string; tahun: string; saldo: number; accountId: string; keterangan: string; basis: Basis; jumlahAwal: number /* loan principal in rupiah when known, else the balance */ }
+/** Foreign-currency rows of one currency and position (harta / utang), in rupiah. */
+export interface FxTotal { currency: string; pos: 'Harta' | 'Utang'; units: number; perolehanIdr: number; nilai31Idr: number; rate: number; avg: number; source: string }
 export interface Tanggungan { nama: string; nik: string; hubungan: string; pekerjaan: string }
 export interface Penghasilan { rows: { keterangan: string; jumlah: number }[]; total: number }
 export interface SptResult {
   year: number; owner: string; taxpayer: Taxpayer;
   excluded: Account[];        // "Lapor di SPT" switched off: in no row, total or tax figure
   harta: HartaRow[]; utang: UtangRow[]; tanggungan: Tanggungan[]; penghasilan: Penghasilan;
-  totals: { harta: number; perolehan: number; utang: number; hartaBersih: number; penghasilan: number };
+  totals: { harta: number; hartaPerolehan: number; perolehanMissing: number; utang: number; utangPerolehan: number; hartaBersih: number; penghasilan: number };
+  valas: FxTotal[];
   tax: TaxResult | null;       // null = family summary of several owners (each files their own SPT)
   input: SptInput; bukti: SptBukti[];
   final: (FinalRow & { sumber: string })[];
@@ -193,14 +196,16 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
     if (!tahun) noYear.push(label);
     if (debt) {
       const g0 = groupOf(a);
-      utang.push({ kode: c.code, deskripsi: label, pemberiUtang: counterpartyOf(a) || (g0 !== 'Other' ? g0 : a.name), tahun, saldo: value, accountId: a.id, keterangan: note, basis, ...valas });
+      utang.push({ kode: c.code, deskripsi: label, pemberiUtang: counterpartyOf(a) || (g0 !== 'Other' ? g0 : a.name), tahun, saldo: value, accountId: a.id, keterangan: note, basis, ...valas,
+        // original amount: the principal (in the account's currency: × kurs perolehan, else the 31 Dec rate), else the balance
+        jumlahAwal: a.loan?.principal ? Math.round(a.loan.principal * (isFx(a) ? costRate || valas.rateYearEnd || end?.rate || rateOf(s, a.currency) : 1)) : value });
     } else {
       if (g) guessed.push(label);
-      // cost: typed or carried; cash at its balance (face value); synced positions from their average price
+      // cost: typed or carried; rupiah cash at its balance (face value); synced positions from their average price
       // foreign currency with an average rate: nilai perolehan = units × kurs perolehan
       const fxCost = fxa && costRate && units != null ? Math.round(units * costRate) : 0;
       const typedCost = cost?.nilai || 0, kas = c.group === 'kas', sc = !typedCost && !fxCost && !kas && a.synced ? syncedCost(d, a.id) : 0;
-      const nilaiPerolehan = fxCost ? typedCost || fxCost : kas ? value : typedCost || sc;
+      const nilaiPerolehan = fxCost ? typedCost || fxCost : kas && !isFx(a) && !valas.currency ? value : typedCost || sc;
       if (!nilaiPerolehan) noCost.push(label);
       // rate behind a cost in foreign units: the average rate (units × avg), or today's rate for synced positions' average price
       const rateCost = fxCost && !typedCost ? costRate : sc && valas.currency ? s.usdIdr : undefined;
@@ -227,8 +232,8 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
       if (!pick) undecided++;
       if (pick !== 'keep') continue;
       const note = `dari SPT ${prev.year}; tidak ada akunnya di FinPlan, nilai belum diperbarui`;
-      if (debt) utang.push({ kode: p.kode, deskripsi: p.nama, pemberiUtang: p.nama, tahun: p.tahun, saldo: v, accountId: `prev:${p.key}`, keterangan: note, basis: 'sptLalu' });
-      else harta.push({ kode: p.kode, kodeLegacy: c?.legacy || '', kategori: c ? GROUP_LABEL[c.group] : '', nama: p.nama, tahunPerolehan: p.tahun, nilaiPerolehan: p.perolehan, nilaiSaatIni: v, keterangan: note, accountId: `prev:${p.key}`, basis: 'sptLalu' });
+      if (debt) utang.push({ kode: p.kode, deskripsi: p.nama, pemberiUtang: p.nama, tahun: p.tahun, saldo: v, accountId: `prev:${p.key}`, keterangan: note, basis: 'sptLalu', jumlahAwal: v });
+      else harta.push({ kode: p.kode, kodeLegacy: c?.legacy || '', kategori: c ? GROUP_LABEL[c.group] : '', nama: p.nama, tahunPerolehan: p.tahun, nilaiPerolehan: p.perolehan || (p.kode.startsWith('1') ? v : 0), nilaiSaatIni: v, keterangan: note, accountId: `prev:${p.key}`, basis: 'sptLalu' });
     }
     const net = (f: 'prev' | 'now') => sum(rows.map((r) => (r.debt ? -r[f] : r[f])));
     compare = { year: prev.year, rows, hartaBersihPrev: net('prev'), hartaBersih: net('now') };
@@ -266,7 +271,8 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const final = finalInterest(accounts, year, (a) => valueOf.get(a.id) ?? 0).map((f) => ({ ...f, sumber: labelOf(byId.get(f.accountId)!) }));
 
-  const totals = { harta: sum(harta.map((r) => r.nilaiSaatIni)), perolehan: sum(harta.map((r) => r.nilaiPerolehan)), utang: sum(utang.map((r) => r.saldo)), hartaBersih: 0, penghasilan: penghasilan.total };
+  const totals = { harta: sum(harta.map((r) => r.nilaiSaatIni)), hartaPerolehan: sum(harta.map((r) => r.nilaiPerolehan)), perolehanMissing: harta.filter((r) => !r.nilaiPerolehan).length,
+    utang: sum(utang.map((r) => r.saldo)), utangPerolehan: sum(utang.map((r) => r.jumlahAwal)), hartaBersih: 0, penghasilan: penghasilan.total };
   totals.hartaBersih = totals.harta - totals.utang;
 
   if (!tp.name) warnings.push('Nama wajib pajak belum diisi.');
@@ -293,7 +299,25 @@ export function buildSpt(d: AppData, year: number, owner = 'all'): SptResult {
   if (noYear.length) warnings.push(`${noYear.length} baris tanpa tahun perolehan: ${names(noYear)}.`);
   if (guessed.length) warnings.push(`${guessed.length} harta jenisnya tidak dikenali (diberi kode 409, harta bergerak lainnya): ${names(guessed)}. Pilih kode yang sesuai.`);
   if (undecided) warnings.push(`${undecided} baris SPT ${year - 1} belum ada di FinPlan dan belum diputuskan (simpan atau dilepas): belum dihitung.`);
-  return { year, owner, taxpayer: tp, excluded, harta, utang, tanggungan, penghasilan, totals, tax, input, bukti, final, family, compare, warnings };
+  return { year, owner, taxpayer: tp, excluded, harta, utang, tanggungan, penghasilan, totals, valas: fxTotals(harta, utang), tax, input, bukti, final, family, compare, warnings };
+}
+
+/** One line per currency (assets and debts apart): units, rupiah at cost and on 31 Dec, effective 31 Dec rate = rupiah ÷ units,
+ *  weighted kurs perolehan = Σ units × cost rate ÷ Σ units. Rows without a unit amount add to the rupiah totals only. */
+export function fxTotals(harta: HartaRow[], utang: UtangRow[]): FxTotal[] {
+  const rows = [...harta.map((h) => ({ ...h, pos: 'Harta' as const, idr: h.nilaiSaatIni, cost: h.nilaiPerolehan })), ...utang.map((u) => ({ ...u, pos: 'Utang' as const, idr: u.saldo, cost: u.jumlahAwal }))].filter((x) => x.currency);
+  const groups = new Map<string, typeof rows>();
+  for (const x of rows) groups.set(`${x.currency}|${x.pos}`, [...(groups.get(`${x.currency}|${x.pos}`) || []), x]);
+  return [...groups.values()].map((xs) => {
+    const held = xs.filter((x) => x.fxAmount != null), units = sum(held.map((x) => x.fxAmount!));
+    const rated = held.filter((x) => x.rateCost), ratedUnits = sum(rated.map((x) => x.fxAmount!));
+    return {
+      currency: xs[0].currency!, pos: xs[0].pos, units, perolehanIdr: sum(xs.map((x) => x.cost)), nilai31Idr: sum(xs.map((x) => x.idr)),
+      rate: units ? sum(held.map((x) => x.idr)) / units : 0,
+      avg: ratedUnits ? sum(rated.map((x) => x.fxAmount! * x.rateCost!)) / ratedUnits : 0,
+      source: [...new Set([...held.map((x) => x.rateSource), ...(rated.length ? ['kurs perolehan'] : [])].filter(Boolean))].join(', '),
+    };
+  }).sort((a, z) => a.currency.localeCompare(z.currency) || a.pos.localeCompare(z.pos));
 }
 
 /** SPT_OP_2025_Anthony.xlsx / .pdf */

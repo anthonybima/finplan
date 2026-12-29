@@ -119,10 +119,10 @@ export function sptSpec(r: SptResult, which: 'harta' | 'utang'): ExportSpec {
     title: A ? `SPT ${r.year} L-1 A Harta` : `SPT ${r.year} L-1 B Utang`, subtitle: `${r.owner === 'all' ? 'Semua pemilik' : r.owner} · DRAF / MOCK`, filename: file(`spt-${r.year}-${A ? 'harta' : 'utang'}`),
     columns: A
       ? [T('kode', 'Kode'), T('kat', 'Kategori'), T('nama', 'Nama harta', 28), T('thn', 'Tahun perolehan'), M('perolehan', 'Nilai perolehan (Rp)'), M('nilai', `Nilai per 31 Des ${r.year} (Rp)`), T('ket', 'Keterangan', 30)]
-      : [T('kode', 'Kode'), T('desk', 'Deskripsi utang', 28), T('pemberi', 'Pemberi utang'), T('thn', 'Tahun'), M('nilai', `Saldo per 31 Des ${r.year} (Rp)`), T('ket', 'Keterangan', 30)],
+      : [T('kode', 'Kode'), T('desk', 'Deskripsi utang', 28), T('pemberi', 'Pemberi utang'), T('thn', 'Tahun'), M('perolehan', 'Jumlah awal / pokok (Rp)'), M('nilai', `Saldo per 31 Des ${r.year} (Rp)`), T('ket', 'Keterangan', 30)],
     rows: A ? r.harta.map((h) => ({ kode: h.kode, kat: h.kategori, nama: h.nama, thn: h.tahunPerolehan, perolehan: h.nilaiPerolehan || null, nilai: h.nilaiSaatIni, ket: h.keterangan }))
-      : r.utang.map((u) => ({ kode: u.kode, desk: u.deskripsi, pemberi: u.pemberiUtang, thn: u.tahun, nilai: u.saldo, ket: u.keterangan })),
-    totals: { nilai: 'sum' },
+      : r.utang.map((u) => ({ kode: u.kode, desk: u.deskripsi, pemberi: u.pemberiUtang, thn: u.tahun, perolehan: u.jumlahAwal, nilai: u.saldo, ket: u.keterangan })),
+    totals: { perolehan: 'sum', nilai: 'sum' },
   };
 }
 

@@ -132,7 +132,8 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
         <tbody>
           {r.harta.map((h, i) => row(i, h.accountId, `${h.kode} (lama ${h.kodeLegacy}) · ${h.kategori}`, h.nama, h.tahunPerolehan, h.nilaiSaatIni, h.basis, h, h.nilaiPerolehan))}
           {!r.harta.length && <tr><td colSpan={6} className="small muted">Belum ada harta untuk pemilik ini.</td></tr>}
-          <tr className="group-row"><td colSpan={4}><b>Jumlah harta</b></td><td className="r"><b>{money(r.totals.perolehan)}</b></td><td className="r"><b>{money(r.totals.harta)}</b></td></tr>
+          <tr className="group-row" data-testid="spt-total"><td colSpan={4}><b>Jumlah harta</b></td><td data-l="Nilai perolehan" className="r"><b>{money(r.totals.hartaPerolehan)}</b></td><td data-l={`Nilai 31 Des ${year}`} className="r"><b>{money(r.totals.harta)}</b></td></tr>
+          {r.valas.filter((v) => v.pos === 'Harta').map((v) => <tr key={v.currency} className="small" data-testid="spt-valas-total"><td colSpan={4}>Harta valas {v.currency}</td><td data-l="Nilai perolehan" className="r">{money(v.perolehanIdr)}</td><td data-l={`Nilai 31 Des ${year}`} className="r">{money(v.nilai31Idr)}</td></tr>)}
         </tbody>
       </table></div>
 
@@ -142,10 +143,11 @@ export function SptCard({ data, update }: { data: AppData; update: ViewProps['up
         <tbody>
           {r.utang.map((u, i) => row(i, u.accountId, `${u.kode} · ${u.pemberiUtang}`, u.deskripsi, u.tahun, u.saldo, u.basis, u))}
           {!r.utang.length && <tr><td colSpan={5} className="small muted">Tidak ada utang.</td></tr>}
-          <tr className="group-row"><td colSpan={4}><b>Jumlah utang</b></td><td className="r"><b>{money(r.totals.utang)}</b></td></tr>
+          <tr className="group-row"><td colSpan={4}><b>Jumlah utang</b>{r.utang.length > 0 && <div className="small muted">jumlah awal / pokok {money(r.totals.utangPerolehan)}</div>}</td><td className="r"><b>{money(r.totals.utang)}</b></td></tr>
           <tr className="group-row"><td colSpan={4}><b>Harta bersih (harta − utang)</b></td><td className={`r ${r.totals.hartaBersih < 0 ? 'neg' : ''}`}><b>{money(r.totals.hartaBersih)}</b></td></tr>
         </tbody>
       </table></div>
+      {r.totals.perolehanMissing > 0 && <div className="small warn-text mt-xs">Nilai perolehan kosong pada {r.totals.perolehanMissing} baris</div>}
       <div className="small muted mt-xs">Rekening bersaldo nol tidak dimasukkan. Nilai perolehan kas = saldonya; harta lain: isi di tabel atau impor SPT tahun lalu.</div>
       {r.excluded.length > 0 && <details className="mt-s" data-testid="spt-excluded"><summary className="small"><b>Tidak dilaporkan ({r.excluded.length})</b></summary>
         {r.excluded.map((a) => <div key={a.id} className="item"><div className="grow">{a.name}<div className="small muted">{a.kind === 'debt' ? 'Utang · ' : ''}{money(a.balance)}</div></div>{lapor(a, false, 'Laporkan')}</div>)}

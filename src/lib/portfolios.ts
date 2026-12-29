@@ -25,7 +25,8 @@ const withAccounts = (d: AppData, accounts: Account[]): AppData => {
 
 /** The main taxpayer's name (Settings → taxpayer, else "Your name"): owner of every account with no owner set. */
 export const mainOwner = (s: Settings) => s.taxpayer?.name?.trim() || s.name?.trim() || 'Saya';
-export const ownerOf = (a: Account, s: Settings) => a.owner?.trim() || mainOwner(s);
+// "Saya" (me) is what the owner was pre-filled with before a name was set: it stays the main taxpayer
+export const ownerOf = (a: Account, s: Settings) => { const o = a.owner?.trim(); return o && o !== 'Saya' ? o : mainOwner(s); };
 const sameOwner = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 /** Owners in use (main taxpayer first, then the names set on accounts). */
 export function ownerList(d: AppData): string[] {

@@ -10,11 +10,11 @@ import { normYear } from '../lib/wealthYears';
 import { groupOf, knownGroups } from '../lib/institutions';
 import { cleanNo, fmtNo, refOf } from '../lib/accountNo';
 import { fmtTenor, parseTenor } from '../lib/tenor';
-import { CURRENCIES, idrValue } from '../lib/fx';
-import { withFxCost } from '../lib/fxCost';
+import { CURRENCIES, idrValue, rateOf } from '../lib/fx';
+import { knownRate, needsCostRate, withFxCost } from '../lib/fxCost';
 import { toast } from './ui';
 import { inSpt, withSptInclude } from '../lib/sptCodes';
-import { MAIN, ownerList, portfolioList, portfolioOf } from '../lib/portfolios';
+import { MAIN, mainOwner, ownerList, portfolioList, portfolioOf } from '../lib/portfolios';
 
 const KINDS: [AccountKind, string][] = [['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['investment', 'Investment'], ['asset', 'Asset'], ['debt', 'Debt'], ['receivable', 'Loan given']];
 const CLASSES = INVESTABLE;
@@ -51,7 +51,10 @@ export function parseAmount(s: string): number | null {
 export default function BulkEditAccounts({ data, update, onClose, defaultPortfolio = MAIN, only }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; onClose: () => void; defaultPortfolio?: string; only?: string[] }) {
   const pfs = portfolioList(data.settings); // portfolio column / action only when there is more than one
   const listed = useMemo(() => data.accounts.filter((a) => !only || only.includes(a.id)).sort((a, z) => groupOf(a).localeCompare(groupOf(z)) || a.name.localeCompare(z.name)), [data.accounts]);
-  const [rows, setRows] = useState<Row[]>(() => listed.map(toRow));
+  const main = mainOwner(data.settings);
+  /** the saved row as the editor opens it: a missing owner is pre-filled with the main taxpayer (saved only with Save) */
+  const baseRow = (a: Account): Row => { const r = toRow(a); return r.owner.trim() ? r : { ...r, owner: main }; };
+  const [rows, setRows] = useState<Row[]>(() => listed.map(baseRow));
   const [sel, setSel] = useState<Set<string>>(() => new Set(only ?? [])); // opened from a table selection: those rows start ticked
   const [q, setQ] = useState('');
   const [bulk, setBulk] = useState({ group: '', owner: '', portfolio: defaultPortfolio, kind: '' as '' | AccountKind, opened: '', rate: '', balance: '', tenor: '', currency: '', avg: '' });
@@ -67,13 +70,29 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
   const set = (key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
   const setKind = (r: Row, kind: AccountKind) => set(r.key, { kind, assetClass: kind === 'investment' ? r.assetClass && r.assetClass !== 'property' ? r.assetClass : 'mutualfund' : kind === 'asset' ? r.assetClass || 'property' : undefined });
 
-  const changed = (r: Row) => {
+  /** differs from `from` (default: the saved account) */
+  const changed = (r: Row, from: (a: Account) => Row = toRow) => {
     if (!r.orig) return !!r.name.trim();
     if (r.del) return true;
-    const o = toRow(r.orig);
+    const o = from(r.orig);
     return (['name', 'group', 'owner', 'portfolio', 'kind', 'assetClass', 'currency', 'avg', 'balance', 'rate', 'tenor', 'payment', 'opened', 'spt'] as const).some((k) => (r[k] ?? '') !== (o[k] ?? '')) || cleanNo(r.accountNo) !== cleanNo(o.accountNo);
   };
-  const nChanged = rows.filter(changed).length;
+  const nChanged = rows.filter((r) => changed(r)).length;
+  const autoOwners = rows.filter((r) => !r.del && r.orig && !r.orig.owner?.trim() && r.owner === main).length;
+  const needsRate = (r: Row) => {
+    if (r.del || r.currency === 'IDR') return false;
+    const o = r.orig, same = o?.currency === r.currency;
+    return needsCostRate({ ...(o ?? { id: r.key, name: r.name, kind: r.kind, balance: 0, updatedAt: '' }), currency: r.currency, avgRate: parseAmount(r.avg) || undefined,
+      avgRateAuto: o && r.avg === toRow(o).avg ? o.avgRateAuto : undefined, fxLots: same ? o!.fxLots : undefined }, data.settings, o ? o.currency : r.currency);
+  };
+  const noRate = rows.filter((r) => (r.orig || r.name.trim()) && needsRate(r));
+  /** today's market rate into every flagged row (never a built-in approximation) */
+  const useTodayRate = () => {
+    const rate = (r: Row) => knownRate({ currency: r.currency }, data.settings);
+    setRows((rs) => rs.map((r) => (noRate.some((x) => x.key === r.key) && rate(r) ? { ...r, avg: String(rate(r)) } : r)));
+    const none = [...new Set(noRate.filter((r) => !rate(r)).map((r) => r.currency))];
+    if (none.length) toast(`Kurs ${none.join(', ')} belum tersedia: isi manual`);
+  };
   const problems = rows.filter((r) => !r.del && (r.orig || r.name.trim())).flatMap((r) => {
     const out: string[] = [];
     if (!r.name.trim()) out.push('a row has no name');
@@ -82,6 +101,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
     if (r.currency !== 'IDR' && r.avg.trim() && !parseAmount(r.avg)) out.push(`“${r.name}”: kurs perolehan “${r.avg}” is not a number`);
     if (r.rate.trim() && parseAmount(r.rate) == null) out.push(`“${r.name}”: interest “${r.rate}” is not a number`);
     if (r.tenor.trim() && !parseTenor(r.tenor)) out.push(`“${r.name}”: duration “${r.tenor}” not understood (try 3, 3 bulan, 1 tahun)`);
+    if (needsRate(r) && changed(r, baseRow)) out.push(`“${r.name}”: kurs perolehan wajib`); // only rows you edited: pre-filling an owner blocks nothing
     return out;
   });
 
@@ -105,7 +125,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
   const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const applyBulk = (p: (r: Row) => Partial<Row>, what: string) => { setRows((rs) => rs.map((r) => (sel.has(r.key) ? { ...r, ...allowed(r, p(r)) } : r))); toast(`${what}: ${sel.size} row${sel.size === 1 ? '' : 's'} (not saved yet)`); };
 
-  const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', owner: '', portfolio: defaultPortfolio, accountNo: '', kind: 'bank', balance: '', currency: 'IDR', avg: '', rate: '', tenor: '', payment: '', opened: '', spt: true, del: false }, ...rs]); setQ(''); };
+  const addRow = () => { const k = 'new-' + uid(); setRows((rs) => [{ key: k, name: '', group: '', owner: main, portfolio: defaultPortfolio, accountNo: '', kind: 'bank', balance: '', currency: 'IDR', avg: '', rate: '', tenor: '', payment: '', opened: '', spt: true, del: false }, ...rs]); setQ(''); };
   const close = () => { if (nChanged && !confirm(`Discard ${nChanged} unsaved change${nChanged === 1 ? '' : 's'}?`)) return; onClose(); };
 
   const save = () => {
@@ -121,10 +141,10 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
       const native = bal == null ? (fx ? r.orig?.fxBalance ?? 0 : r.orig?.balance ?? 0) : Math.abs(bal);
       const a: Account = { ...(base as Account), name: r.name.trim(), kind: r.kind, balance: native, updatedAt: balChanged || ccyChanged ? t : r.orig?.updatedAt ?? t };
       a.currency = fx ? ccy : undefined; a.fxBalance = fx ? native : undefined;
-      if (r.avg !== (r.orig ? toRow(r.orig).avg : '')) { const v = parseAmount(r.avg); a.avgRate = v || undefined; a.avgRateAuto = v ? false : undefined; } // blank = back to auto
+      if (ccyChanged || r.avg !== (r.orig ? toRow(r.orig).avg : '')) { const v = parseAmount(r.avg); a.avgRate = v || undefined; a.avgRateAuto = v ? false : undefined; } // blank = back to auto
       if (fx) a.balance = idrValue(a, data.settings);
       a.assetClass = r.kind === 'investment' || r.kind === 'asset' ? r.assetClass || (r.kind === 'asset' ? 'property' : 'mutualfund') : undefined;
-      a.group = r.group.trim() || undefined; a.owner = r.owner.trim() || undefined; a.portfolio = r.portfolio === MAIN ? undefined : r.portfolio;
+      a.group = r.group.trim() || undefined; a.owner = r.owner.trim() || main; a.portfolio = r.portfolio === MAIN ? undefined : r.portfolio;
       a.accountNo = no.length > 4 ? no : undefined; a.ref = no ? refOf(no) : r.orig?.accountNo ? undefined : r.orig?.ref;
       a.interestRate = rate ?? undefined; a.tenorMonths = parseTenor(r.tenor); a.monthlyPayment = pay ?? undefined; a.opened = normYear(r.opened);
       if (bal != null && balChanged) delete a.needsBalance; else if (r.orig?.needsBalance && bal == null) a.needsBalance = true;
@@ -135,7 +155,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
     const syncedPatch = (r: Row): Partial<Account> => {
       const o = toRow(r.orig!), p: Partial<Account> = {}, no = cleanNo(r.accountNo);
       if (r.group !== o.group) p.group = r.group.trim() || undefined;
-      if (r.owner !== o.owner) p.owner = r.owner.trim() || undefined;
+      if (r.owner !== o.owner) p.owner = r.owner.trim() || main;
       if (r.portfolio !== o.portfolio) p.portfolio = r.portfolio === MAIN ? undefined : r.portfolio;
       if (r.opened !== o.opened) p.opened = normYear(r.opened);
       if (no !== cleanNo(o.accountNo)) Object.assign(p, { accountNo: no.length > 4 ? no : undefined, ref: refOf(no) });
@@ -183,13 +203,16 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
         <span className="small muted">{rows.filter((r) => !r.del).length} accounts · net {money(total)}</span>
       </div>
 
+      {autoOwners > 0 && <div className="small muted mt-s">Pemilik diisi otomatis: {autoOwners} akun ({main}) — tersimpan setelah Save changes.</div>}
+      {noRate.length > 0 && <div className="row mt-s" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span className="small warn-text">{noRate.length} akun valas: kurs perolehan wajib</span><button className="btn sm" onClick={useTodayRate}>Use today's rate</button></div>}
+
       {sel.size > 0 && (
         <div className="bulk-bar mt-s">
           <b className="small">{sel.size} selected</b>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" list="be-groups" placeholder="Bank / app" value={bulk.group} onChange={(e) => setBulk({ ...bulk, group: e.target.value })} style={{ width: 130 }} />
             <button className="btn sm" onClick={() => applyBulk(() => ({ group: bulk.group.trim() }), bulk.group.trim() ? `Group “${bulk.group.trim()}”` : 'Group cleared')}>Set group</button></span>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" list="be-owners" aria-label="bulk owner" placeholder="Owner (pemilik)" value={bulk.owner} onChange={(e) => setBulk({ ...bulk, owner: e.target.value })} style={{ width: 130 }} />
-            <button className="btn sm" onClick={() => applyBulk(() => ({ owner: bulk.owner.trim() }), bulk.owner.trim() ? `Owner “${bulk.owner.trim()}”` : 'Owner cleared')}>Set owner</button></span>
+            <button className="btn sm" disabled={!bulk.owner.trim()} onClick={() => applyBulk(() => ({ owner: bulk.owner.trim() }), `Owner “${bulk.owner.trim()}”`)}>Set owner</button></span>
           {pfs.length > 1 && <span className="row" style={{ gap: 4 }}><select className="input be-in" aria-label="bulk portfolio" value={bulk.portfolio} onChange={(e) => setBulk({ ...bulk, portfolio: e.target.value })}>{pfs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
             <button className="btn sm" onClick={() => applyBulk(() => ({ portfolio: bulk.portfolio }), `Portfolio “${pfs.find((p) => p.id === bulk.portfolio)?.name}”`)}>Set portfolio</button></span>}
           <span className="row" style={{ gap: 4 }}><select className="input be-in" value={bulk.kind} onChange={(e) => setBulk({ ...bulk, kind: e.target.value as AccountKind })}><option value="">Type…</option>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -199,7 +222,7 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
           <span className="row" style={{ gap: 4 }}><input className="input be-in" placeholder="%" inputMode="decimal" value={bulk.rate} onChange={(e) => setBulk({ ...bulk, rate: e.target.value })} style={{ width: 60 }} />
             <button className="btn sm" onClick={() => applyBulk(() => ({ rate: bulk.rate.trim() }), 'Interest set')}>Set interest</button></span>
           <span className="row" style={{ gap: 4 }}><select className="input be-in" aria-label="bulk currency" value={bulk.currency} onChange={(e) => setBulk({ ...bulk, currency: e.target.value })}><option value="">Currency…</option>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select>
-            <button className="btn sm" disabled={!bulk.currency} onClick={() => applyBulk((r) => (r.currency === bulk.currency ? {} : { currency: bulk.currency }), `Currency ${bulk.currency}`)}>Set currency</button></span>
+            <button className="btn sm" disabled={!bulk.currency} onClick={() => applyBulk((r) => (r.currency === bulk.currency ? {} : { currency: bulk.currency, avg: '' }), `Currency ${bulk.currency}`)}>Set currency</button></span>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" aria-label="bulk kurs perolehan" placeholder="Kurs (Rp)" inputMode="decimal" value={bulk.avg} onChange={(e) => setBulk({ ...bulk, avg: e.target.value })} style={{ width: 90 }} />
             <button className="btn sm" disabled={!!bulk.avg.trim() && !(parseAmount(bulk.avg)! > 0)} title="Kurs perolehan of the selected foreign-currency accounts; empty = automatic" onClick={() => applyBulk((r) => (r.currency === 'IDR' ? {} : { avg: bulk.avg.trim() }), bulk.avg.trim() ? `Kurs perolehan ${bulk.avg.trim()}` : 'Automatic kurs perolehan')}>Set kurs</button></span>
           <span className="row" style={{ gap: 4 }}><input className="input be-in" placeholder="e.g. 3 bulan" value={bulk.tenor} onChange={(e) => setBulk({ ...bulk, tenor: e.target.value })} style={{ width: 90 }} />
@@ -235,8 +258,8 @@ export default function BulkEditAccounts({ data, update, onClose, defaultPortfol
                 <td data-l="Class">{r.kind === 'investment' || r.kind === 'asset'
                   ? <select className="input be-in" style={{ minWidth: 130 }} disabled={locked(r, 'assetClass')} value={r.assetClass} onChange={(e) => set(r.key, { assetClass: e.target.value as AssetClass })}>{CLASSES.map((c) => <option key={c} value={c}>{short(c)}</option>)}</select>
                   : <span className="small muted">—</span>}</td>
-                <td data-l="Currency"><select className="input be-in" aria-label="currency" disabled={locked(r, 'currency')} value={r.currency} onChange={(e) => set(r.key, { currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select></td>
-                <td data-l="Kurs perolehan">{r.currency !== 'IDR' && r.orig?.fxLots?.length && r.currency === r.orig.currency ? <span className="small muted" title="Edit the transactions in the account">{r.avg} · from transactions</span> : r.currency !== 'IDR' ? cell(r, 'avg', { style: { width: 90 }, inputMode: 'decimal', placeholder: 'auto', 'aria-label': `kurs perolehan ${r.name}` }) : <span className="small muted">—</span>}</td>
+                <td data-l="Currency"><select className="input be-in" aria-label="currency" disabled={locked(r, 'currency')} value={r.currency} onChange={(e) => set(r.key, { currency: e.target.value, avg: '' })}>{CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select></td>
+                <td data-l="Kurs perolehan">{r.currency !== 'IDR' && r.orig?.fxLots?.length && r.currency === r.orig.currency ? <span className="small muted" title="Edit the transactions in the account">{r.avg} · from transactions</span> : r.currency !== 'IDR' ? <>{cell(r, 'avg', { style: { width: 90 }, inputMode: 'decimal', placeholder: needsRate(r) ? `today: ${rateOf(data.settings, r.currency)}` : 'auto', 'aria-label': `kurs perolehan ${r.name}`, 'aria-invalid': needsRate(r) })}{needsRate(r) && <div className="small warn-text">kurs perolehan wajib</div>}</> : <span className="small muted">—</span>}</td>
                 <td data-l="Balance">{cell(r, 'balance', { style: { width: 130, textAlign: 'right' }, inputMode: 'decimal', placeholder: r.orig?.needsBalance ? 'not entered' : '0' })}</td>
                 <td data-l="Interest %">{cell(r, 'rate', { style: { width: 64 }, inputMode: 'decimal' })}</td>
                 <td data-l="Duration">{cell(r, 'tenor', { style: { width: 80 }, placeholder: '—', title: '3, 3 bulan, 12 bln, 1 tahun' })}</td>

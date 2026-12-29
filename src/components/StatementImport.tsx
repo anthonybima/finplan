@@ -15,7 +15,7 @@ import { fmtFx, toIdr } from '../lib/fx';
 import { money, today } from '../lib/format';
 import { uid, type Update } from '../lib/store';
 import { syncAccounts } from '../lib/holdings';
-import { MAIN } from '../lib/portfolios';
+import { MAIN, mainOwner } from '../lib/portfolios';
 import { fmtTenor } from '../lib/tenor';
 
 interface R { r: StRow; inc: boolean; dup: boolean; cat: string }
@@ -44,7 +44,7 @@ function matchAccount(d: StDetection, accounts: Account[]): string {
 }
 const mkAccts = (list: StAccount[], det: StDetection, data: AppData): AR[] => list.map((a) => {
   const account = matchStAccount(a, det.bank, data.accounts), ex = data.accounts.find((x) => x.id === account);
-  return { a, inc: true, account, kind: a.kind, name: defaultAccountName(a, det.bank), group: ex ? ex.group || (det.bank !== 'Unknown' ? det.bank : '') : det.bank !== 'Unknown' ? det.bank : '', owner: ex?.owner || (a.holder ? cleanAccountName(a.holder) : '') };
+  return { a, inc: true, account, kind: a.kind, name: defaultAccountName(a, det.bank), group: ex ? ex.group || (det.bank !== 'Unknown' ? det.bank : '') : det.bank !== 'Unknown' ? det.bank : '', owner: ex?.owner || (a.holder ? cleanAccountName(a.holder) : mainOwner(data.settings)) };
 });
 const mkRows = (rows: StRow[], account: string, data: AppData): R[] => rows.map((r) => {
   const dup = !!account && isDuplicate(r, account, data.txns);

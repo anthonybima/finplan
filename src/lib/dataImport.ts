@@ -13,6 +13,8 @@ import { normYear } from './wealthYears';
 import { detectInstitution } from './institutions';
 import { parseTenor, tenorFromName } from './tenor';
 import { detectCurrency, idrValue, isFx } from './fx';
+import { needsCostRate } from './fxCost';
+import { mainOwner as mainOwnerOf } from './portfolios';
 import { FX_SHEET } from './fxLots';
 import { bondInfo } from './bonds';
 import { policyFrom } from './insurance';
@@ -362,6 +364,16 @@ export function gridToAccounts(g: Grid, m: AccountMap, d: AppData): AccountRow[]
   return out.map(({ _no, ...r }) => r);
 }
 
+const matched = (r: AccountRow, d: AppData) => (r.match !== 'new' ? d.accounts.find((a) => a.id === r.match && !a.synced) : undefined);
+/** A foreign-currency row that cannot be imported yet: no kurs perolehan in the row, nor on the account it updates. */
+export function importNeedsRate(r: AccountRow, d: AppData): boolean {
+  if (!r.include || r.insurance || !isFx(r) || r.avgRate! > 0) return false;
+  const ex = matched(r, d);
+  return !ex || ex.currency !== r.currency || needsCostRate(ex, d.settings);
+}
+/** Rows that will get the main taxpayer as owner: no owner in the file or on the account they update. */
+export const importAutoOwners = (rows: AccountRow[], d: AppData) => rows.filter((r) => r.include && !r.insurance && !r.owner && !matched(r, d)?.owner).length;
+
 /** Apply reviewed account rows: update matched accounts, add new ones. USD balances are converted at the app's USD/IDR rate. */
 export function applyAccounts(d: AppData, rows: AccountRow[], portfolio?: string): { data: AppData; updated: number; added: number; needBalance: string[]; insured: number } {
   const t = today(); let updated = 0, added = 0; const needBalance: string[] = [];
@@ -379,10 +391,10 @@ export function applyAccounts(d: AppData, rows: AccountRow[], portfolio?: string
     const ex = r.match !== 'new' ? accounts.find((a) => a.id === r.match && !a.synced) : undefined;
     // a typed average rate turns auto off; the same one coming back from our own export does not
     const avg = fx && r.avgRate! > 0 && !(ex?.avgRate && Math.abs(ex.avgRate - r.avgRate!) < 0.01) ? { avgRate: r.avgRate, avgRateAuto: false } : {};
-    const extra = { ...avg, ...(r.rate != null ? { interestRate: r.rate } : {}), ...(r.payment != null ? { monthlyPayment: r.payment } : {}), ...(r.opened ? { opened: r.opened } : {}), ...(r.ref ? { ref: r.ref } : {}), ...(r.accountNo ? { accountNo: r.accountNo } : {}), ...(r.tenor ? { tenorMonths: r.tenor } : {}), ...(r.maturity ? { maturity: r.maturity } : {}), ...(r.group ? { group: r.group } : {}), ...(r.owner ? { owner: r.owner } : {}), ...(fx ? { currency: ccy } : {}) };
+    const extra = { ...avg, ...(r.rate != null ? { interestRate: r.rate } : {}), ...(r.payment != null ? { monthlyPayment: r.payment } : {}), ...(r.opened ? { opened: r.opened } : {}), ...(r.ref ? { ref: r.ref } : {}), ...(r.accountNo ? { accountNo: r.accountNo } : {}), ...(r.tenor ? { tenorMonths: r.tenor } : {}), ...(r.maturity ? { maturity: r.maturity } : {}), ...(r.group ? { group: r.group } : {}), owner: r.owner || mainOwnerOf(d.settings), ...(fx ? { currency: ccy } : {}) };
     if (ex) {
       const { owner: newOwner, ...rest } = extra; // a matched account keeps the owner already set
-      Object.assign(ex, { kind: r.kind, ...(r.assetClass ? { assetClass: r.assetClass } : {}), ...rest, ...(newOwner && !ex.owner ? { owner: newOwner } : {}) }, fx ? {} : { currency: undefined, fxBalance: undefined }, unknown ? {} : { balance: bal, updatedAt: t, needsBalance: undefined, ...(fx ? { fxBalance: r.balance } : {}) });
+      Object.assign(ex, { kind: r.kind, ...(r.assetClass ? { assetClass: r.assetClass } : {}), ...rest, ...(ex.owner ? {} : { owner: newOwner }) }, fx ? {} : { currency: undefined, fxBalance: undefined }, unknown ? {} : { balance: bal, updatedAt: t, needsBalance: undefined, ...(fx ? { fxBalance: r.balance } : {}) });
       if (r.spt === true) delete ex.sptInclude; else if (r.spt === false) ex.sptInclude = false;
       updated++; if (unknown && ex.needsBalance) needBalance.push(ex.id);
     } else {

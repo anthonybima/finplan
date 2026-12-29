@@ -29,6 +29,13 @@ export function seedAvgRate(a: Account, live?: number): number | undefined {
   return movingAvgRate(points.filter((p) => p.rate > 0 || p.fx <= 0));
 }
 
+/** Kurs perolehan the balance history gives (history, then today's balance); undefined without history: today's rate alone is never one. */
+export const historyRate = (a: Account, s: Settings) => (a.history?.some((p) => p.fx != null) ? seedAvgRate(a, knownRate(a, s)) : undefined);
+/** A foreign-currency account whose kurs perolehan still has to be typed: none typed, no transactions, none from history.
+ *  `was` = its currency when the history was recorded (history in another currency does not count). */
+export const needsCostRate = (a: Account, s: Settings, was = a.currency) =>
+  isFx(a) && !a.synced && !(a.avgRate! > 0) && !a.fxLots?.length && !(a.avgRateAuto !== false && was === a.currency && historyRate(a, s));
+
 /** Account `a` (was `o`) with its average rate maintained and `balance` = its rupiah value. Same object when nothing changes. */
 export function withFxCost(o: Account | undefined, a: Account, s: Settings): Account {
   if (!isFx(a)) {
